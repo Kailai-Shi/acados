@@ -269,6 +269,7 @@ void sim_irk_opts_initialize_default(void *config_, void *dims_, void *opts_)
     // for consistency check
     opts->tableau_size = opts->ns;
     opts->cost_computation = false;
+    opts->export_stages = false;
 
     // TODO(oj): check if constr h or cost depend on z, turn on in this case only.
     if (dims->nz > 0)
@@ -347,11 +348,19 @@ acados_size_t sim_irk_memory_calculate_size(void *config, void *dims_, void *opt
     int nx = dims->nx;
     int nz = dims->nz;
     int nu = dims->nu;
+    int ns = opts->ns;
+    int steps = opts->num_steps;
+    int nK = (nx + nz) * ns;
 
     acados_size_t size = sizeof(sim_irk_memory);
 
     size += nx * sizeof(double); // xdot
     size += nz * sizeof(double); // z
+    if (opts->export_stages)
+    {
+        size += steps * nx * sizeof(double); // irk_export_xn_traj
+        size += steps * nK * sizeof(double); // irk_export_K_traj
+    }
     size += 8;  // corresponds to memory alignment
 
     if (opts->cost_computation)
@@ -386,6 +395,9 @@ void *sim_irk_memory_assign(void *config, void *dims_, void *opts_, void *raw_me
     int nx = dims->nx;
     int nu = dims->nu;
     int nz = dims->nz;
+    int ns = opts->ns;
+    int steps = opts->num_steps;
+    int nK = (nx + nz) * ns;
 
     // struct
     sim_irk_memory *mem = (sim_irk_memory *) c_ptr;
@@ -411,6 +423,19 @@ void *sim_irk_memory_assign(void *config, void *dims_, void *opts_, void *raw_me
     assign_and_advance_double(nz, &mem->z, &c_ptr);
     assign_and_advance_double(nx, &mem->xdot, &c_ptr);
 
+    mem->export_stages = opts->export_stages;
+    mem->irk_export_num_steps = steps;
+    mem->irk_export_ns = ns;
+    mem->irk_export_nx = nx;
+    mem->irk_export_nz = nz;
+    mem->irk_export_xn_traj = NULL;
+    mem->irk_export_K_traj = NULL;
+    if (opts->export_stages)
+    {
+        assign_and_advance_double(steps * nx, &mem->irk_export_xn_traj, &c_ptr);
+        assign_and_advance_double(steps * nK, &mem->irk_export_K_traj, &c_ptr);
+    }
+
     if (opts->cost_computation)
     {
         align_char_to(64, &c_ptr);
@@ -422,6 +447,13 @@ void *sim_irk_memory_assign(void *config, void *dims_, void *opts_, void *raw_me
         mem->xdot[ii] = 0.0;
     for (int ii = 0; ii < nz; ii++)
         mem->z[ii] = 0.0;
+    if (opts->export_stages)
+    {
+        for (int ii = 0; ii < steps * nx; ii++)
+            mem->irk_export_xn_traj[ii] = 0.0;
+        for (int ii = 0; ii < steps * nK; ii++)
+            mem->irk_export_K_traj[ii] = 0.0;
+    }
 
     return mem;
 }
@@ -1454,6 +1486,12 @@ void sim_irk_forward_step(sim_irk_dims *dims, sim_opts *opts, sim_in *in, sim_ou
 
     // do newton iters
     sim_irk_solve(dims, opts, in, out, mem, ws, model, ss);
+
+    if (mem->export_stages && opts->sens_forw)
+    {
+        blasfeo_unpack_dvec(NX, ws->xn, 0, mem->irk_export_xn_traj + ss * NX, 1);
+        blasfeo_unpack_dvec(NK, ws->K, 0, mem->irk_export_K_traj + ss * NK, 1);
+    }
 
     // save vectors
     if ( opts->sens_adj || opts->sens_hess )

@@ -1869,6 +1869,23 @@ void ocp_nlp_get_at_stage(ocp_nlp_solver *solver, int stage, const char *field, 
         ocp_nlp_get(solver, "qp_xcond_in", &pcond_qp_in);
         d_ocp_qp_get_ubu(stage, pcond_qp_in, value);
     }
+    else if (!strcmp(field, "sim_solver"))
+    {
+        if (stage < dims->N)
+        {
+            config->dynamics[stage]->memory_get(
+                config->dynamics[stage],
+                dims->dynamics[stage],
+                nlp_mem->dynamics[stage],
+                "sim_solver",
+                value);
+        }
+        else
+        {
+            void **ptr = value;
+            *ptr = NULL;
+        }
+    }
     else
     {
         char *ptr_module = NULL;

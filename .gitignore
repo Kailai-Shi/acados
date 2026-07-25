@@ -90,6 +90,7 @@ Thumbs.db
 __pycache__/
 *.egg-info
 env/
+.venv/
 
 # Examples #
 c_generated_code
@@ -97,6 +98,7 @@ c_generated_code
 codegen_ocp*
 codegen_mocp*
 codegen_sim*
+acados_ocp.json
 
 
 # Misc #
@@ -129,6 +131,8 @@ _autogen
 tags
 compile_commands.json
 .dir-locals.el
+.claude
+.codex
 
 *.pkl
 private*
@@ -141,6 +145,7 @@ qp_out*.txt
 figures
 examples/**/*.pdf
 examples/**/*.png
+examples/**/*.svg
 
 # gprofng #
 ###########

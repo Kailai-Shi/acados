@@ -1991,6 +1991,11 @@ classdef AcadosOcp < handle
                 end
             end
 
+            if self.solver_options.sim_method_export_stages
+                template_list{end+1} = {fullfile(matlab_template_path, 'acados_mex_get_irk_stages.in.c'), ['acados_mex_get_irk_stages_', self.name, '.c']};
+                template_list{end+1} = {fullfile(matlab_template_path, 'acados_mex_get_butcher_tableau.in.c'), ['acados_mex_get_butcher_tableau_', self.name, '.c']};
+            end
+
             % append headers
             template_list = [template_list, self.get_external_function_header_templates()];
 

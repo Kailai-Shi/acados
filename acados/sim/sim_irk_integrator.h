@@ -177,6 +177,15 @@ typedef struct
 
     struct blasfeo_dmat *S_p;
 
+    /* exact IRK stage export for post-solve evaluation */
+    int export_stages;
+    int irk_export_num_steps;
+    int irk_export_ns;
+    int irk_export_nx;
+    int irk_export_nz;
+    double *irk_export_xn_traj;
+    double *irk_export_K_traj;
+
 } sim_irk_memory;
 
 

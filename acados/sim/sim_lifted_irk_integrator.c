@@ -233,6 +233,7 @@ void sim_lifted_irk_opts_initialize_default(void *config_, void *dims_, void *op
     opts->sens_hess = false;
     opts->jac_reuse = true;
     opts->exact_z_output = false;
+    opts->export_stages = false;
     opts->ns = 3;
     opts->collocation_type = GAUSS_LEGENDRE;
 

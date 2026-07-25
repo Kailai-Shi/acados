@@ -549,6 +549,171 @@ class AcadosOcpSolver:
         self.nlp_solver = getattr(self.shared_lib, f"{self.ocp.name}_acados_get_nlp_solver")(self.capsule)
 
 
+    def get_irk_stages(self):
+        if self.ocp.solver_options.integrator_type != 'IRK':
+            raise NotImplementedError(
+                "get_irk_stages is only supported for integrator_type 'IRK'."
+            )
+
+        N = self.N
+        nx = self.ocp.dims.nx
+        nz = self.ocp.dims.nz
+
+        num_stages = np.broadcast_to(
+            np.atleast_1d(self.ocp.solver_options.sim_method_num_stages), (N,)
+        ).astype(int)
+        num_steps = np.broadcast_to(
+            np.atleast_1d(self.ocp.solver_options.sim_method_num_steps), (N,)
+        ).astype(int)
+
+        nK = (nx + nz) * num_stages
+        stage_len = num_steps * (nx + nK)
+        out_len = int(stage_len.sum())
+
+        buf = np.ascontiguousarray(np.zeros(out_len, dtype=np.float64))
+
+        sym_name = f"{self.ocp.name}_acados_get_irk_stages"
+        try:
+            func = getattr(self.shared_lib, sym_name)
+        except AttributeError:
+            raise RuntimeError(
+                f"{sym_name} not found in the generated solver; regenerate the solver code."
+            ) from None
+        func.argtypes = [c_void_p, POINTER(c_double), c_int]
+        func.restype = c_int
+
+        status = func(
+            self.capsule,
+            cast(buf.ctypes.data, POINTER(c_double)),
+            c_int(out_len),
+        )
+        if status != 0:
+            reason = {
+                1: f"buffer length {out_len} disagrees with the generated C code",
+                2: f"integrator_type {self.ocp.solver_options.integrator_type} is not "
+                   f"IRK/LIFTED_IRK, or a stage has no sim solver",
+                3: "xn trajectory buffer is NULL; set "
+                   "ocp.solver_options.sim_method_export_stages = True before creating the solver",
+                4: "stage buffer is NULL; set "
+                   "ocp.solver_options.sim_method_export_stages = True before creating the solver",
+            }.get(status, "unknown error")
+            raise RuntimeError(f"{sym_name} failed with status {status}: {reason}.")
+
+        xn_sub, K_sub = [], []
+        off = 0
+        for k in range(N):
+            n_xn = int(num_steps[k] * nx)
+            n_K = int(num_steps[k] * nK[k])
+            xn_sub.append(buf[off : off + n_xn].reshape(num_steps[k], nx).copy())
+            off += n_xn
+            K_sub.append(buf[off : off + n_K].reshape(num_steps[k], nK[k]).copy())
+            off += n_K
+
+        uniform = bool((num_steps == num_steps[0]).all() and (num_stages == num_stages[0]).all())
+
+        return {
+            "xn_sub": np.stack(xn_sub) if uniform else xn_sub,
+            "K_sub": np.stack(K_sub) if uniform else K_sub,
+            "num_steps": int(num_steps[0]) if uniform else num_steps,
+            "num_stages": int(num_stages[0]) if uniform else num_stages,
+            "uniform": uniform,
+            "nx": nx,
+            "nz": nz,
+        }
+
+
+    def get_irk_tableau(self, num_stages: int):
+        try:
+            size_fun = getattr(self.shared_lib, "butcher_tableau_work_calculate_size")
+            calc_fun = getattr(self.shared_lib, "calculate_butcher_tableau")
+        except AttributeError:
+            raise RuntimeError(
+                "calculate_butcher_tableau is not resolvable from the solver library; "
+                "acados must be linked as a shared library."
+            ) from None
+
+        size_fun.argtypes = [c_int]
+        size_fun.restype = c_int
+        calc_fun.argtypes = [c_int, c_int, POINTER(c_double), POINTER(c_double),
+                             POINTER(c_double), c_void_p]
+        calc_fun.restype = None
+
+        coll_type = {'GAUSS_LEGENDRE': 0,
+                     'GAUSS_RADAU_IIA': 1,
+                     'EXPLICIT_RUNGE_KUTTA': 2}[self.ocp.solver_options.collocation_type]
+
+        c_vec = np.zeros(num_stages)
+        b_vec = np.zeros(num_stages)
+        A_flat = np.zeros(num_stages * num_stages)
+        work = np.zeros(max(size_fun(c_int(num_stages)), 1), dtype=np.uint8)
+
+        calc_fun(c_int(num_stages), c_int(coll_type),
+                 cast(c_vec.ctypes.data, POINTER(c_double)),
+                 cast(b_vec.ctypes.data, POINTER(c_double)),
+                 cast(A_flat.ctypes.data, POINTER(c_double)),
+                 cast(work.ctypes.data, c_void_p))
+
+        return A_flat.reshape(num_stages, num_stages, order='F'), b_vec, c_vec
+
+
+    def get_irk_residual(self):
+        import casadi as ca
+
+        if self.ocp.solver_options.integrator_type != 'IRK':
+            raise NotImplementedError("get_irk_residual is only implemented for IRK.")
+
+        stages = self.get_irk_stages()
+        if not stages["uniform"]:
+            raise NotImplementedError(
+                "get_irk_stages is only supported for integrator_type 'IRK'; "
+                f"got '{self.ocp.solver_options.integrator_type}'. "
+            )
+
+        ns = stages["num_stages"]
+        num_steps = stages["num_steps"]
+        nx, nz = stages["nx"], stages["nz"]
+        N = self.N
+
+        A, _, c_nodes = self.get_irk_tableau(ns)
+
+        model = self.ocp.model
+        sym_in, names = [], []
+        for name, sym in (("x", model.x), ("xdot", model.xdot), ("u", model.u),
+                          ("z", model.z), ("p", model.p), ("t", model.t)):
+            if sym is None or (isinstance(sym, list) and len(sym) == 0):
+                continue
+            sym_in.append(sym)
+            names.append(name)
+        f_impl = ca.Function("f_impl", sym_in, [model.f_impl_expr])
+
+        time_steps = np.atleast_1d(self.ocp.solver_options.time_steps).astype(float)
+        res = np.zeros((N, num_steps, ns, nx + nz))
+
+        for k in range(N):
+            h = time_steps[k] / num_steps
+            t_stage = float(time_steps[:k].sum())
+            u_k = self.get(k, "u")
+            try:
+                p_k = self.get(k, "p")
+            except Exception:
+                p_k = np.atleast_1d(self.ocp.parameter_values)
+
+            for ss in range(num_steps):
+                xn = stages["xn_sub"][k, ss]
+                K = stages["K_sub"][k, ss]
+                kx = K[: ns * nx].reshape(ns, nx)
+                kz = K[ns * nx:].reshape(ns, nz)
+                X = xn[None, :] + h * (A @ kx)
+
+                for i in range(ns):
+                    vals = {"x": X[i], "xdot": kx[i], "u": u_k, "z": kz[i], "p": p_k,
+                            "t": t_stage + ss * h + c_nodes[i] * h}
+                    res[k, ss, i] = np.asarray(
+                        f_impl(*[vals[n] for n in names])).flatten()
+
+        return res
+
+
     def solve_for_x0(self, x0_bar, fail_on_nonzero_status=True, print_stats_on_failure=True):
         """
         Wrapper around `solve()` which sets initial state constraint, solves the OCP, and returns u0.

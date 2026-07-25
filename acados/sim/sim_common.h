@@ -115,6 +115,7 @@ typedef struct
     bool sens_adj;
     bool sens_hess;
     bool cost_computation;
+    bool export_stages;   // 1 -- allocate & fill the IRK stage export buffers
     ocp_nlp_cost_t cost_type;
 
     bool output_z;        // 1 -- if zn should be computed

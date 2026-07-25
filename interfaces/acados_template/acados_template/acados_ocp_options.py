@@ -42,6 +42,7 @@ class AcadosOcpOptions:
         self.__sim_method_newton_iter = 3
         self.__sim_method_newton_tol = 0.0
         self.__sim_method_jac_reuse = 0
+        self.__sim_method_export_stages = False
         self.__shooting_nodes = None
         self.__time_steps = None
         self.__cost_scaling = None
@@ -893,6 +894,23 @@ class AcadosOcpOptions:
     @sim_method_jac_reuse.setter
     def sim_method_jac_reuse(self, sim_method_jac_reuse):
         self.__sim_method_jac_reuse = use_int_or_cast_to_1d_nparray(sim_method_jac_reuse, 'sim_method_jac_reuse')
+
+    @property
+    def sim_method_export_stages(self):
+        """
+        Allocate and fill buffers holding the IRK substep states and stage values,
+        readable via :py:meth:`AcadosOcpSolver.get_irk_stages`.
+        Only supported for integrator_type IRK and LIFTED_IRK.
+        Costs num_steps*(nx + nK) doubles of memory per shooting interval when enabled.
+        Default: False
+        """
+        return self.__sim_method_export_stages
+
+    @sim_method_export_stages.setter
+    def sim_method_export_stages(self, sim_method_export_stages):
+        if not isinstance(sim_method_export_stages, bool):
+            raise TypeError('Invalid sim_method_export_stages value, expected bool.')
+        self.__sim_method_export_stages = sim_method_export_stages
 
     @property
     def qp_solver_tol_stat(self):

@@ -15,6 +15,12 @@
 // #include "acados/utils/print.h"
 #include "acados_c/ocp_nlp_interface.h"
 #include "acados_c/external_function_interface.h"
+#include "acados/ocp_nlp/ocp_nlp_common.h"
+#include "acados/ocp_nlp/ocp_nlp_dynamics_cont.h"
+#include "acados/sim/sim_common.h"
+#include "acados/sim/sim_irk_integrator.h"
+#include "acados/sim/sim_lifted_irk_integrator.h"
+#include "blasfeo_d_aux.h"
 
 {%- if solver_options.with_batch_functionality %}
 // openmp
@@ -2622,6 +2628,12 @@ static void {{ name }}_acados_create_set_opts({{ name }}_solver_capsule* capsule
     free(sim_method_jac_reuse);
   {%- endif %}
 
+{%- if solver_options.sim_method_export_stages %}
+    bool export_stages_bool = true;
+    for (int i = 0; i < N; i++)
+        ocp_nlp_solver_opts_set_at_stage(nlp_config, nlp_opts, i, "dynamics_export_stages", &export_stages_bool);
+{%- endif %}
+
 {%- if code_gen_options.sens_forw_p %}
     // Enable parameter forward sensitivities S_p at all stages
     bool use_sens_forw_p = {{ code_gen_options.sens_forw_p }};
@@ -3975,6 +3987,73 @@ int {{ name }}_acados_custom_update({{ name }}_solver_capsule* capsule, double* 
 {%- endif %}
 }
 
+
+int {{ name }}_acados_get_irk_stages({{ name }}_solver_capsule* capsule, double* out, int out_len)
+{
+    const int N = {{ dims.N }};
+
+{% if solver_options.integrator_type == "IRK" %}
+    int expected_len = 0;
+
+    for (int k = 0; k < N; ++k)
+    {
+        void *sim_solver_k = NULL;
+        ocp_nlp_get_at_stage(capsule->nlp_solver, k, "sim_solver", &sim_solver_k);
+        if (sim_solver_k == NULL)
+            return 2;
+
+        sim_irk_memory *irk_mem = (sim_irk_memory *) sim_solver_k;
+        const int nx = irk_mem->irk_export_nx;
+        const int nz = irk_mem->irk_export_nz;
+        const int ns = irk_mem->irk_export_ns;
+
+        expected_len += irk_mem->irk_export_num_steps * (nx + (nx + nz) * ns);
+    }
+
+    if (out_len != expected_len)
+        return 1;
+
+    int off = 0;
+
+    for (int k = 0; k < N; ++k)
+    {
+        void *sim_solver_k = NULL;
+        ocp_nlp_get_at_stage(capsule->nlp_solver, k, "sim_solver", &sim_solver_k);
+        if (sim_solver_k == NULL)
+            return 2;
+
+        sim_irk_memory *irk_mem = (sim_irk_memory *) sim_solver_k;
+
+        if (irk_mem->irk_export_xn_traj == NULL)
+            return 3;
+        if (irk_mem->irk_export_K_traj == NULL)
+            return 4;
+
+        const int nx = irk_mem->irk_export_nx;
+        const int nz = irk_mem->irk_export_nz;
+        const int ns = irk_mem->irk_export_ns;
+        const int num_steps = irk_mem->irk_export_num_steps;
+        const int nK = (nx + nz) * ns;
+
+        memcpy(out + off,
+               irk_mem->irk_export_xn_traj,
+               num_steps * nx * sizeof(double));
+        off += num_steps * nx;
+
+        memcpy(out + off,
+               irk_mem->irk_export_K_traj,
+               num_steps * nK * sizeof(double));
+        off += num_steps * nK;
+    }
+
+    return 0;
+{% else %}
+    (void) capsule;
+    (void) out;
+    (void) out_len;
+    return 2;
+{% endif %}
+}
 
 
 ocp_nlp_in *{{ name }}_acados_get_nlp_in({{ name }}_solver_capsule* capsule) { return capsule->nlp_in; }

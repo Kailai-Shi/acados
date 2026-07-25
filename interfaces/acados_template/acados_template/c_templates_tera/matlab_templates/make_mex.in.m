@@ -58,6 +58,10 @@ function make_mex_{{ name }}()
         'acados_mex_get_zoRO_Pk_{{ name }}' ...
 {%- endif %}
 {%- endif %}
+{%- if solver_options.sim_method_export_stages %}
+        'acados_mex_get_irk_stages_{{ name }}' ...
+        'acados_mex_get_butcher_tableau_{{ name }}' ...
+{%- endif %}
     };
 
     mex_files = cell(length(mex_names), 1);

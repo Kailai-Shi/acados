@@ -469,6 +469,11 @@ void ocp_nlp_dynamics_cont_memory_get(void *config_, void *dims_, void *mem_, co
     {
         sim->memory_get(sim, dims->sim, mem->sim_solver, "S_p", value);
     }
+    else if (!strcmp(field, "sim_solver"))
+    {
+        void **ptr = value;
+        *ptr = mem->sim_solver;
+    }
     else
     {
         printf("\nerror: ocp_nlp_dynamics_cont_memory_get: field %s not available\n", field);

@@ -59,6 +59,14 @@ classdef {{ name }}_mex_solver < handle
             end
         end
 
+        function [out, status] = get_irk_stages(obj, out_len)
+            [out, status] = acados_mex_get_irk_stages_{{ name }}(obj.C_ocp, out_len);
+        end
+
+        function [A, b, c] = get_butcher_tableau(obj, num_stages, collocation_type)
+            [A, b, c] = acados_mex_get_butcher_tableau_{{ name }}(num_stages, collocation_type);
+        end
+
         function set(varargin)
             % usage:
             % ocp.set(field, value) - value is a flattened concatenation of a trajectory of values

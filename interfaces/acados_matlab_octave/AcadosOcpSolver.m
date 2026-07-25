@@ -757,6 +757,139 @@ classdef AcadosOcpSolver < handle
         end
 
 
+        function stages = get_irk_stages(obj)
+            opts = obj.ocp.solver_options;
+            if ~strcmp(opts.integrator_type, 'IRK')
+                error('get_irk_stages is only supported for integrator_type ''IRK''.');
+            end
+            if ~opts.sim_method_export_stages
+                error('get_irk_stages: set ocp.solver_options.sim_method_export_stages = true before creating the solver.');
+            end
+
+            N = opts.N_horizon;
+            nx = obj.ocp.dims.nx;
+            nz = obj.ocp.dims.nz;
+
+            num_stages = reshape(opts.sim_method_num_stages, 1, []) .* ones(1, N);
+            num_steps = reshape(opts.sim_method_num_steps, 1, []) .* ones(1, N);
+
+            nK = (nx + nz) * num_stages;
+            out_len = sum(num_steps .* (nx + nK));
+
+            [buf, status] = obj.t_ocp.get_irk_stages(out_len);
+            if status ~= 0
+                reasons = {sprintf('buffer length %d disagrees with the generated C code', out_len), ...
+                           sprintf('integrator_type %s is not IRK/LIFTED_IRK, or a stage has no sim solver', opts.integrator_type), ...
+                           'xn trajectory buffer is NULL; set ocp.solver_options.sim_method_export_stages = true before creating the solver', ...
+                           'stage buffer is NULL; set ocp.solver_options.sim_method_export_stages = true before creating the solver'};
+                if status >= 1 && status <= 4
+                    reason = reasons{status};
+                else
+                    reason = 'unknown error';
+                end
+                error('%s_acados_get_irk_stages failed with status %d: %s.', obj.ocp.name, status, reason);
+            end
+
+            xn_sub = cell(N, 1);
+            K_sub = cell(N, 1);
+            off = 0;
+            for k = 1:N
+                n_xn = num_steps(k) * nx;
+                n_K = num_steps(k) * nK(k);
+                xn_sub{k} = reshape(buf(off+1:off+n_xn), nx, num_steps(k))';
+                off = off + n_xn;
+                K_sub{k} = reshape(buf(off+1:off+n_K), nK(k), num_steps(k))';
+                off = off + n_K;
+            end
+
+            uniform = all(num_steps == num_steps(1)) && all(num_stages == num_stages(1));
+
+            stages = struct();
+            if uniform
+                stages.xn_sub = permute(cat(3, xn_sub{:}), [3, 1, 2]);
+                stages.K_sub = permute(cat(3, K_sub{:}), [3, 1, 2]);
+                stages.num_steps = num_steps(1);
+                stages.num_stages = num_stages(1);
+            else
+                stages.xn_sub = xn_sub;
+                stages.K_sub = K_sub;
+                stages.num_steps = num_steps;
+                stages.num_stages = num_stages;
+            end
+            stages.uniform = uniform;
+            stages.nx = nx;
+            stages.nz = nz;
+        end
+
+
+        function [A, b, c] = get_irk_tableau(obj, num_stages)
+            if ~obj.ocp.solver_options.sim_method_export_stages
+                error('get_irk_tableau: set ocp.solver_options.sim_method_export_stages = true before creating the solver.');
+            end
+            coll_type = find(strcmp(obj.ocp.solver_options.collocation_type, ...
+                {'GAUSS_LEGENDRE', 'GAUSS_RADAU_IIA', 'EXPLICIT_RUNGE_KUTTA'})) - 1;
+            if isempty(coll_type)
+                error('get_irk_tableau: unknown collocation_type %s.', obj.ocp.solver_options.collocation_type);
+            end
+            [A, b, c] = obj.t_ocp.get_butcher_tableau(num_stages, coll_type);
+        end
+
+
+        function res = get_irk_residual(obj)
+            if ~strcmp(obj.ocp.solver_options.integrator_type, 'IRK')
+                error('get_irk_residual is only implemented for IRK.');
+            end
+
+            stages = obj.get_irk_stages();
+            if ~stages.uniform
+                error('get_irk_residual needs the same num_stages and num_steps on every shooting interval.');
+            end
+
+            ns = stages.num_stages;
+            num_steps = stages.num_steps;
+            nx = stages.nx;
+            nz = stages.nz;
+            N = obj.ocp.solver_options.N_horizon;
+
+            [A, ~, c_nodes] = obj.get_irk_tableau(ns);
+
+            model = obj.ocp.model;
+            names = {'x', 'xdot', 'u', 'z', 'p', 't'};
+            names = names(cellfun(@(n) length(model.(n)) > 0, names));
+            sym_in = cellfun(@(n) model.(n), names, 'UniformOutput', false);
+            f_impl = casadi.Function('f_impl', sym_in, {model.f_impl_expr});
+
+            time_steps = obj.ocp.solver_options.time_steps;
+            res = zeros(N, num_steps, ns, nx + nz);
+
+            for k = 1:N
+                h = time_steps(k) / num_steps;
+                t_stage = sum(time_steps(1:k-1));
+                u_k = obj.get('u', k-1);
+                try
+                    p_k = obj.get('p', k-1);
+                catch
+                    p_k = obj.ocp.parameter_values;
+                end
+
+                for ss = 1:num_steps
+                    xn = reshape(stages.xn_sub(k, ss, :), 1, nx);
+                    K = reshape(stages.K_sub(k, ss, :), 1, []);
+                    kx = reshape(K(1:ns*nx), nx, ns)';
+                    kz = reshape(K(ns*nx+1:end), nz, ns)';
+                    X = xn + h * (A * kx);
+
+                    for i = 1:ns
+                        vals = struct('x', X(i, :)', 'xdot', kx(i, :)', 'u', u_k, 'z', kz(i, :)', 'p', p_k, ...
+                                      't', t_stage + (ss - 1) * h + c_nodes(i) * h);
+                        args = cellfun(@(n) vals.(n), names, 'UniformOutput', false);
+                        res(k, ss, i, :) = full(f_impl(args{:}));
+                    end
+                end
+            end
+        end
+
+
 
         function set_params_sparse(obj, varargin)
             % usage:

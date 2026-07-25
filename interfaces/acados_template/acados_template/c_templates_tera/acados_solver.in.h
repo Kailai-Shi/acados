@@ -328,6 +328,12 @@ ACADOS_SYMBOL_EXPORT ocp_nlp_config *{{ name }}_acados_get_nlp_config({{ name }}
 ACADOS_SYMBOL_EXPORT void *{{ name }}_acados_get_nlp_opts({{ name }}_solver_capsule * capsule);
 ACADOS_SYMBOL_EXPORT ocp_nlp_dims *{{ name }}_acados_get_nlp_dims({{ name }}_solver_capsule * capsule);
 ACADOS_SYMBOL_EXPORT ocp_nlp_plan_t *{{ name }}_acados_get_nlp_plan({{ name }}_solver_capsule * capsule);
+/* exact IRK stage export: solver-local getter, no custom_update */
+ACADOS_SYMBOL_EXPORT int {{ name }}_acados_get_irk_stages(
+    {{ name }}_solver_capsule* capsule,
+    double* out,
+    int out_len
+);
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -461,6 +461,11 @@ void sim_opts_set_(sim_opts *opts, const char *field, void *value)
         bool *cost_computation = (bool *) value;
         opts->cost_computation = *cost_computation;
     }
+    else if (!strcmp(field, "export_stages"))
+    {
+        bool *export_stages = (bool *) value;
+        opts->export_stages = *export_stages;
+    }
     else if (!strcmp(field, "sens_forw"))
     {
         bool *sens_forw = (bool *) value;
@@ -548,6 +553,11 @@ void sim_opts_get_(sim_config *config, sim_opts *opts, const char *field, void *
     {
         int *int_ptr = value;
         *int_ptr = opts->cost_computation;
+    }
+    else if (!strcmp(field, "export_stages"))
+    {
+        int *int_ptr = value;
+        *int_ptr = opts->export_stages;
     }
     else
     {
