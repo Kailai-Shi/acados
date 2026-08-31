@@ -89,7 +89,7 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
     }
     else if (!strcmp(field, "xdot"))
     {
-        {%- if solver_options.integrator_type == "IRK" or solver_options.integrator_type == "LIFTED_IRK" %}
+        {%- if solver_options.integrator_type == "IRK" or solver_options.integrator_type == "LIFTED_IRK" or solver_options.integrator_type == "IRM" %}
             sim_dims_get(config, dims, "nx", &acados_size);
             MEX_DIM_CHECK_VEC(fun_name, field, matlab_size, acados_size);
             sim_solver_set(solver, field, value);

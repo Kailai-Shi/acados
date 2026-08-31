@@ -89,12 +89,29 @@ classdef AcadosSim < handle
             % solver options checks
             opts = self.solver_options;
             if ~strcmp(opts.integrator_type, 'ERK') && ~strcmp(opts.integrator_type, 'IRK') && ...
-               ~strcmp(opts.integrator_type, 'GNSF') && ~strcmp(opts.integrator_type, 'DISCRETE')
-                error(['integrator_type = ', opts.integrator_type, ' not available. Choose ERK, IRK, GNSF.']);
+               ~strcmp(opts.integrator_type, 'GNSF') && ~strcmp(opts.integrator_type, 'DISCRETE') && ...
+               ~strcmp(opts.integrator_type, 'IRM')
+                error(['integrator_type = ', opts.integrator_type, ' not available. Choose ERK, IRK, GNSF, IRM.']);
             end
 
             if self.code_gen_options.sens_forw_p && ~any(strcmp(opts.integrator_type, {'ERK', 'IRK'}))
                 error('Option sens_forw_p=true is currently only supported for integrator_type = ERK and IRK.');
+            end
+
+            if strcmp(opts.integrator_type, 'IRM')
+                if ~strcmp(opts.collocation_type, 'GAUSS_RADAU_IIA')
+                    warning(['integrator_type = IRM supports only collocation_type = GAUSS_RADAU_IIA, ', ...
+                        'overriding collocation_type = ', opts.collocation_type, '.']);
+                    opts.collocation_type = 'GAUSS_RADAU_IIA';
+                end
+                if (opts.sens_adj || opts.sens_hess) && ~opts.sens_forw
+                    error(['integrator_type = IRM needs sens_forw=true for sens_adj and sens_hess: ', ...
+                        'the backward sweep reuses the forward sensitivity of each sub-step.']);
+                end
+                if opts.num_quads <= opts.num_stages
+                    error(['num_quads (', num2str(opts.num_quads), ') must be > num_stages (', ...
+                        num2str(opts.num_stages), ') for integrator_type = IRM.']);
+                end
             end
 
             if length(opts.num_stages) ~= 1
@@ -138,7 +155,7 @@ classdef AcadosSim < handle
             switch self.solver_options.integrator_type
                 case 'ERK'
                     assert(~isempty(self.model.f_expl_expr), 'For the ERK integrator, AcadosModel.f_expl_expr should be provided.')
-                case {'IRK', 'GNSF'}
+                case {'IRK', 'GNSF', 'IRM'}
                     assert(~isempty(self.model.f_impl_expr), ['For the ', opts.integrator_type, ' integrator, AcadosModel.f_impl_expr should be provided.'])
                 otherwise
                     error('Integrator type not recognized.')
@@ -244,7 +261,7 @@ classdef AcadosSim < handle
                 switch self.solver_options.integrator_type
                     case 'ERK'
                         generate_c_code_explicit_ode(context, self.model, model_dir);
-                    case 'IRK'
+                    case {'IRK', 'IRM'}
                         generate_c_code_implicit_ode(context, self.model, model_dir);
                     case 'GNSF'
                         generate_c_code_gnsf(context, self.model, model_dir);

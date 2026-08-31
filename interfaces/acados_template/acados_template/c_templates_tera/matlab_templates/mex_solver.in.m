@@ -59,8 +59,8 @@ classdef {{ name }}_mex_solver < handle
             end
         end
 
-        function [out, status] = get_irk_stages(obj, out_len)
-            [out, status] = acados_mex_get_irk_stages_{{ name }}(obj.C_ocp, out_len);
+        function [out, status] = get_stages(obj, out_len)
+            [out, status] = acados_mex_get_stages_{{ name }}(obj.C_ocp, out_len);
         end
 
         function [A, b, c] = get_butcher_tableau(obj, num_stages, collocation_type)

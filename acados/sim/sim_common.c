@@ -446,6 +446,11 @@ void sim_opts_set_(sim_opts *opts, const char *field, void *value)
         int *num_steps = (int *) value;
         opts->num_steps = *num_steps;
     }
+    else if (!strcmp(field, "num_quads"))
+    {
+        int *num_quads = (int *) value;
+        opts->num_quads = *num_quads;
+    }
     else if (!strcmp(field, "newton_iter"))
     {
         int *newton_iter = (int *) value;

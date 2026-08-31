@@ -15,11 +15,11 @@
 void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
 {
     // Usage:
-    //   [out, status] = acados_mex_get_irk_stages_{{ name }}(C_ocp, out_len)
+    //   [out, status] = acados_mex_get_stages_{{ name }}(C_ocp, out_len)
 
     if (nrhs != 2)
     {
-        mexErrMsgTxt("acados_mex_get_irk_stages: Expected 2 arguments: (C_ocp, out_len)");
+        mexErrMsgTxt("acados_mex_get_stages: Expected 2 arguments: (C_ocp, out_len)");
     }
 
     // capsule
@@ -29,7 +29,7 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
     int out_len = (int) mxGetScalar(prhs[1]);
 
     plhs[0] = mxCreateDoubleMatrix(out_len, 1, mxREAL);
-    int status = {{ name }}_acados_get_irk_stages(capsule, mxGetPr(plhs[0]), out_len);
+    int status = {{ name }}_acados_get_stages(capsule, mxGetPr(plhs[0]), out_len);
 
     if (nlhs > 1)
     {

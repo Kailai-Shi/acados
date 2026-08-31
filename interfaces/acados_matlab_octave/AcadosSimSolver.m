@@ -148,7 +148,7 @@ classdef AcadosSimSolver < handle
                 obj.set('u', u);
             end
 
-            if strcmp(obj.sim.solver_options.integrator_type, 'IRK')
+            if any(strcmp(obj.sim.solver_options.integrator_type, {'IRK', 'IRM'}))
                 if nargin >= 4 && ~isempty(z)
                     obj.set('z', z);
                 end

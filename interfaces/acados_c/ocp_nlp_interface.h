@@ -20,6 +20,7 @@ extern "C" {
 #include "acados/sim/sim_erk_integrator.h"
 #include "acados/sim/sim_irk_integrator.h"
 #include "acados/sim/sim_lifted_irk_integrator.h"
+#include "acados/sim/sim_irm_integrator.h"
 #include "acados/sim/sim_gnsf.h"
 #include "acados/utils/types.h"
 // acados_c

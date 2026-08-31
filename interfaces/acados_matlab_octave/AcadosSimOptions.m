@@ -13,6 +13,7 @@ classdef AcadosSimOptions < handle
         collocation_type
         Tsim
         num_stages
+        num_quads
         num_steps
         newton_iter
         newton_tol
@@ -35,6 +36,7 @@ classdef AcadosSimOptions < handle
             obj.collocation_type = 'GAUSS_LEGENDRE';
             obj.Tsim = [];
             obj.num_stages = 4;
+            obj.num_quads = 5;
             obj.num_steps = 1;
             obj.newton_iter = 3;
             obj.newton_tol = 0.;
@@ -69,7 +71,7 @@ classdef AcadosSimOptions < handle
             for fi = 1:numel(publicProperties)
                 property_name = publicProperties{fi};
                 if strcmp(property_name, 'num_stages') || strcmp(property_name, 'num_steps') || strcmp(property_name, 'newton_iter') || ...
-                     strcmp(property_name, 'jac_reuse') || strcmp(property_name, 'newton_tol')
+                     strcmp(property_name, 'jac_reuse') || strcmp(property_name, 'newton_tol') || strcmp(property_name, 'num_quads')
                     out_name = strcat('sim_method_', property_name);
                     s.(out_name) = self.(property_name);
                 else

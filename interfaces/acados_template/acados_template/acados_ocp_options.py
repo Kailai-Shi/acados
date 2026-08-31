@@ -11,7 +11,7 @@ import warnings, inspect
 from deprecated.sphinx import deprecated
 from .utils import check_if_nparray_and_flatten, use_int_or_cast_to_1d_nparray
 
-INTEGRATOR_TYPES = ('ERK', 'ERK_WITH_COST', 'IRK', 'GNSF', 'DISCRETE', 'LIFTED_IRK')
+INTEGRATOR_TYPES = ('ERK', 'ERK_WITH_COST', 'IRK', 'GNSF', 'DISCRETE', 'LIFTED_IRK', 'IRM')
 COLLOCATION_TYPES = ('GAUSS_RADAU_IIA', 'GAUSS_LEGENDRE', 'EXPLICIT_RUNGE_KUTTA')
 COST_DISCRETIZATION_TYPES = ('EULER', 'INTEGRATOR')
 
@@ -38,6 +38,7 @@ class AcadosOcpOptions:
         self.__levenberg_marquardt = 0.0
         self.__collocation_type = 'GAUSS_LEGENDRE'
         self.__sim_method_num_stages = 4
+        self.__sim_method_num_quads = 5
         self.__sim_method_num_steps = 1
         self.__sim_method_newton_iter = 3
         self.__sim_method_newton_tol = 0.0
@@ -448,7 +449,7 @@ class AcadosOcpOptions:
     def integrator_type(self):
         """
         Integrator type.
-        String in ('ERK', 'ERK_WITH_COST', 'IRK', 'GNSF', 'DISCRETE', 'LIFTED_IRK').
+        String in ('ERK', 'ERK_WITH_COST', 'IRK', 'GNSF', 'DISCRETE', 'LIFTED_IRK', 'IRM').
         Default: 'ERK'.
         """
         return self.__integrator_type
@@ -507,7 +508,8 @@ class AcadosOcpOptions:
 
         Valid values are: ('GAUSS_RADAU_IIA', 'GAUSS_LEGENDRE', 'EXPLICIT_RUNGE_KUTTA').
 
-        Default: GAUSS_LEGENDRE.
+        Default: GAUSS_LEGENDRE. integrator_type 'IRM' supports only GAUSS_RADAU_IIA and
+        make_consistent overrides the value for it.
 
         .. note:: GAUSS_LEGENDRE tableaus yield integration methods that are A-stable, but not L-stable and have order ``2 * num_stages``.
 
@@ -836,6 +838,26 @@ class AcadosOcpOptions:
         self.__sim_method_num_stages = use_int_or_cast_to_1d_nparray(sim_method_num_stages, 'sim_method_num_stages')
 
     @property
+    def sim_method_num_quads(self):
+        """
+        Number of quadrature nodes used to sample the integrated residual.
+
+        Only used by integrator_type == 'IRM'. Must be > sim_method_num_stages.
+        Unlike sim_method_num_stages this cannot vary per shooting interval.
+
+        Type: int > 0
+        Default: 5
+        """
+        return self.__sim_method_num_quads
+
+    @sim_method_num_quads.setter
+    def sim_method_num_quads(self, sim_method_num_quads):
+        if isinstance(sim_method_num_quads, int) and sim_method_num_quads > 0:
+            self.__sim_method_num_quads = sim_method_num_quads
+        else:
+            raise ValueError('Invalid sim_method_num_quads value. sim_method_num_quads must be a positive integer.')
+
+    @property
     def sim_method_num_steps(self):
         """
         Number of steps in the integrator.
@@ -898,10 +920,11 @@ class AcadosOcpOptions:
     @property
     def sim_method_export_stages(self):
         """
-        Allocate and fill buffers holding the IRK substep states and stage values,
-        readable via :py:meth:`AcadosOcpSolver.get_irk_stages`.
-        Only supported for integrator_type IRK and LIFTED_IRK.
-        Costs num_steps*(nx + nK) doubles of memory per shooting interval when enabled.
+        Allocate and fill buffers holding the integrator's substep states and stage values (IRK: K, IRM: Y)
+        of the last linearization, readable via :py:meth:`AcadosOcpSolver.get_stages`.
+        get_residuals(recompute=True) re-linearizes and overwrites them.
+        Only supported for integrator_type IRK and IRM.
+        Costs num_steps*(nx + (nx+nz)*num_stages) doubles of memory per shooting interval when enabled.
         Default: False
         """
         return self.__sim_method_export_stages

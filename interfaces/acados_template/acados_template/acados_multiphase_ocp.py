@@ -135,6 +135,9 @@ class AcadosMultiphaseOptions:
             if not all([item in variants for item in getattr(self, field)]):
                 raise ValueError(f'AcadosMultiphaseOptions.{field} must be a list of strings in {variants}, got {getattr(self, field)}.')
 
+        if 'IRM' in self.integrator_type:
+            raise NotImplementedError("integrator_type='IRM' is not supported by AcadosMultiphaseOcp.")
+
 
     @classmethod
     def from_dict(cls, dict):

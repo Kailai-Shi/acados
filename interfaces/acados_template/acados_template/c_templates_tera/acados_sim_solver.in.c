@@ -92,7 +92,7 @@ int {{ name }}_acados_sim_create({{ name }}_sim_solver_capsule * capsule)
     external_function_opts_set_to_default(&ext_fun_opts);
     ext_fun_opts.external_workspace = false;
 
-    {% if solver_options.integrator_type == "IRK" %}
+    {% if solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
     capsule->sim_impl_dae_fun = (external_function_param_{{ model.dyn_ext_fun_type }} *) malloc(sizeof(external_function_param_{{ model.dyn_ext_fun_type }}));
     capsule->sim_impl_dae_fun_jac_x_xdot_z = (external_function_param_{{ model.dyn_ext_fun_type }} *) malloc(sizeof(external_function_param_{{ model.dyn_ext_fun_type }}));
     capsule->sim_impl_dae_jac_x_xdot_u_z = (external_function_param_{{ model.dyn_ext_fun_type }} *) malloc(sizeof(external_function_param_{{ model.dyn_ext_fun_type }}));
@@ -145,7 +145,7 @@ int {{ name }}_acados_sim_create({{ name }}_sim_solver_capsule * capsule)
     capsule->sim_impl_dae_jac_x_xdot_u_z->fun = &{{ model.dyn_impl_dae_jac }};
   {%- endif %}
 
-{%- if hessian_approx == "EXACT" %}
+{%- if code_gen_options.generate_hess %}
     capsule->sim_impl_dae_hess = (external_function_param_{{ model.dyn_ext_fun_type }} *) malloc(sizeof(external_function_param_{{ model.dyn_ext_fun_type }}));
     capsule->sim_impl_dae_hess->casadi_fun = &{{ model.name }}_impl_dae_hess;
     capsule->sim_impl_dae_hess->casadi_work = &{{ model.name }}_impl_dae_hess_work;
@@ -314,6 +314,10 @@ int {{ name }}_acados_sim_create({{ name }}_sim_solver_capsule * capsule)
     sim_opts_set({{ name }}_sim_config, {{ name }}_sim_opts, "num_steps", &tmp_int);
     tmp_bool = {{ solver_options.sim_method_jac_reuse }};
     sim_opts_set({{ name }}_sim_config, {{ name }}_sim_opts, "jac_reuse", &tmp_bool);
+{%- if solver_options.integrator_type == "IRM" %}
+    tmp_int = {{ solver_options.sim_method_num_quads }};
+    sim_opts_set({{ name }}_sim_config, {{ name }}_sim_opts, "num_quads", &tmp_int);
+{%- endif %}
 
     // options that are not available to AcadosOcpSolver
     //  (in OCP they will be determined by other options, like exact_hessian)
@@ -337,6 +341,10 @@ int {{ name }}_acados_sim_create({{ name }}_sim_solver_capsule * capsule)
     sim_opts_set({{ name }}_sim_config, {{ name }}_sim_opts, "num_steps", &tmp_int);
     tmp_bool = {{ solver_options.sim_method_jac_reuse[0] }};
     sim_opts_set({{ name }}_sim_config, {{ name }}_sim_opts, "jac_reuse", &tmp_bool);
+{%- if solver_options.integrator_type == "IRM" %}
+    tmp_int = {{ solver_options.sim_method_num_quads }};
+    sim_opts_set({{ name }}_sim_config, {{ name }}_sim_opts, "num_quads", &tmp_int);
+{%- endif %}
 {% endif %}
 
     // sim in / out
@@ -349,7 +357,7 @@ int {{ name }}_acados_sim_create({{ name }}_sim_solver_capsule * capsule)
                {{ name }}_sim_in, "T", &Tsim);
 
     // model functions
-{%- if solver_options.integrator_type == "IRK" %}
+{%- if solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
     {{ name }}_sim_config->model_set({{ name }}_sim_in->model,
                  "impl_ode_fun", capsule->sim_impl_dae_fun);
     {{ name }}_sim_config->model_set({{ name }}_sim_in->model,
@@ -360,7 +368,7 @@ int {{ name }}_acados_sim_create({{ name }}_sim_solver_capsule * capsule)
         {{ name }}_sim_config->model_set({{ name }}_sim_in->model,
                      "impl_dae_jac_p", capsule->sim_impl_dae_jac_p);
     {% endif %}
-{%- if hessian_approx == "EXACT" %}
+{%- if code_gen_options.generate_hess %}
     {{ name }}_sim_config->model_set({{ name }}_sim_in->model,
                 "impl_dae_hess", capsule->sim_impl_dae_hess);
 {%- endif %}
@@ -501,7 +509,7 @@ int {{ name }}_acados_sim_free({{ name }}_sim_solver_capsule *capsule)
     sim_config_destroy(capsule->acados_sim_config);
 
     // free external function
-{%- if solver_options.integrator_type == "IRK" %}
+{%- if solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
     external_function_param_{{ model.dyn_ext_fun_type }}_free(capsule->sim_impl_dae_fun);
     external_function_param_{{ model.dyn_ext_fun_type }}_free(capsule->sim_impl_dae_fun_jac_x_xdot_z);
     external_function_param_{{ model.dyn_ext_fun_type }}_free(capsule->sim_impl_dae_jac_x_xdot_u_z);
@@ -514,7 +522,7 @@ int {{ name }}_acados_sim_free({{ name }}_sim_solver_capsule *capsule)
     {% if code_gen_options.sens_forw_p %}
         free(capsule->sim_impl_dae_jac_p);
     {% endif %}
-{%- if hessian_approx == "EXACT" %}
+{%- if code_gen_options.generate_hess %}
     external_function_param_{{ model.dyn_ext_fun_type }}_free(capsule->sim_impl_dae_hess);
     free(capsule->sim_impl_dae_hess);
 {%- endif %}
@@ -577,14 +585,14 @@ int {{ name }}_acados_sim_update_params({{ name }}_sim_solver_capsule *capsule, 
 {%- if hessian_approx == "EXACT" %}
     capsule->sim_expl_ode_hess[0].set_param(capsule->sim_expl_ode_hess, p);
 {%- endif %}
-{%- elif solver_options.integrator_type == "IRK" %}
+{%- elif solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
     capsule->sim_impl_dae_fun[0].set_param(capsule->sim_impl_dae_fun, p);
     capsule->sim_impl_dae_fun_jac_x_xdot_z[0].set_param(capsule->sim_impl_dae_fun_jac_x_xdot_z, p);
     capsule->sim_impl_dae_jac_x_xdot_u_z[0].set_param(capsule->sim_impl_dae_jac_x_xdot_u_z, p);
     {% if code_gen_options.sens_forw_p %}
         capsule->sim_impl_dae_jac_p[0].set_param(capsule->sim_impl_dae_jac_p, p);
     {% endif %}
-{%- if hessian_approx == "EXACT" %}
+{%- if code_gen_options.generate_hess %}
     capsule->sim_impl_dae_hess[0].set_param(capsule->sim_impl_dae_hess, p);
 {%- endif %}
 {%- elif solver_options.integrator_type == "GNSF" %}

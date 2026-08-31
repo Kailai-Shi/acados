@@ -24,6 +24,7 @@ typedef enum
     IRK,
     GNSF,
     LIFTED_IRK,
+    IRM,
     INVALID_SIM_SOLVER,
 } sim_solver_t;
 

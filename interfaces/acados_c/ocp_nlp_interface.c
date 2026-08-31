@@ -306,6 +306,9 @@ ocp_nlp_config *ocp_nlp_config_create(ocp_nlp_plan_t plan)
                     case LIFTED_IRK:
                         sim_lifted_irk_config_initialize_default(config->dynamics[i]->sim_solver);
                         break;
+                    case IRM:
+                        sim_irm_config_initialize_default(config->dynamics[i]->sim_solver);
+                        break;
                     default:
                         printf("\nerror: ocp_nlp_config_create: unsupported plan->sim_solver\n");
                         exit(1);

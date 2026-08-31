@@ -522,7 +522,7 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
         }
         else if ((nrhs == min_nrhs + 1) || (nrhs == min_nrhs + 2)) // single stage or range of stages
         {
-            if (type == IRK)
+            if (type == IRK || type == IRM)
             {
                 for (ii=s0; ii<se; ii++)
                 {

@@ -12,6 +12,7 @@
 #include "acados/sim/sim_gnsf.h"
 #include "acados/sim/sim_irk_integrator.h"
 #include "acados/sim/sim_lifted_irk_integrator.h"
+#include "acados/sim/sim_irm_integrator.h"
 
 #include "acados_c/sim_interface.h"
 
@@ -53,6 +54,9 @@ sim_config *sim_config_create(sim_solver_plan_t plan)
             break;
         case LIFTED_IRK:
             sim_lifted_irk_config_initialize_default(solver_config);
+            break;
+        case IRM:
+            sim_irm_config_initialize_default(solver_config);
             break;
         case INVALID_SIM_SOLVER:
             printf("\nerror: sim_config_create: forgot to initialize plan->sim_solver\n");

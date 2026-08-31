@@ -19,6 +19,7 @@
 #include "acados/ocp_nlp/ocp_nlp_dynamics_cont.h"
 #include "acados/sim/sim_common.h"
 #include "acados/sim/sim_irk_integrator.h"
+#include "acados/sim/sim_irm_integrator.h"
 #include "acados/sim/sim_lifted_irk_integrator.h"
 #include "blasfeo_d_aux.h"
 
@@ -642,7 +643,7 @@ void {{ name }}_acados_create_setup_functions({{ name }}_solver_capsule* capsule
         }
         {%- endif %}
 
-    {% elif solver_options.integrator_type == "IRK" %}
+    {% elif solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
         // implicit dae
         capsule->impl_dae_fun = (external_function_external_param_{{ model.dyn_ext_fun_type }} *) malloc(sizeof(external_function_external_param_{{ model.dyn_ext_fun_type }})*N);
         for (int i = 0; i < N; i++) {
@@ -686,7 +687,7 @@ void {{ name }}_acados_create_setup_functions({{ name }}_solver_capsule* capsule
         }
         {% endif %}
 
-        {%- if solver_options.hessian_approx == "EXACT" %}
+        {%- if code_gen_options.generate_hess %}
         capsule->impl_dae_hess = (external_function_external_param_casadi *) malloc(sizeof(external_function_external_param_casadi)*N);
         for (int i = 0; i < N; i++) {
             MAP_CASADI_FNC(impl_dae_hess[i], {{ model.name }}_impl_dae_hess);
@@ -2197,7 +2198,7 @@ void {{ name }}_acados_create_setup_nlp_in({{ name }}_solver_capsule* capsule, c
         {%- if solver_options.hessian_approx == "EXACT" or solver_options.integrator_type == "ERK_WITH_COST"%}
         ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i, "expl_ode_hess", &capsule->expl_ode_hess[i]);
         {%- endif %}
-    {%- elif solver_options.integrator_type == "IRK" %}
+    {%- elif solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
         ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i, "impl_dae_fun", &capsule->impl_dae_fun[i]);
         ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i,
                                    "impl_dae_fun_jac_x_xdot_z", &capsule->impl_dae_fun_jac_x_xdot_z[i]);
@@ -2206,7 +2207,7 @@ void {{ name }}_acados_create_setup_nlp_in({{ name }}_solver_capsule* capsule, c
         {% if code_gen_options.sens_forw_p %}
             ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i, "impl_dae_jac_p", &capsule->impl_dae_jac_p[i]);
         {% endif %}
-        {%- if solver_options.hessian_approx == "EXACT" %}
+        {%- if code_gen_options.generate_hess %}
         ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i, "impl_dae_hess", &capsule->impl_dae_hess[i]);
         {%- endif %}
     {%- elif solver_options.integrator_type == "LIFTED_IRK" %}
@@ -2603,6 +2604,12 @@ static void {{ name }}_acados_create_set_opts({{ name }}_solver_capsule* capsule
     double newton_tol_val = {{ solver_options.sim_method_newton_tol }};
     for (int i = 0; i < N; i++)
         ocp_nlp_solver_opts_set_at_stage(nlp_config, nlp_opts, i, "dynamics_newton_tol", &newton_tol_val);
+{%- if solver_options.integrator_type == "IRM" %}
+
+    int num_quads_val = {{ solver_options.sim_method_num_quads }};
+    for (int i = 0; i < N; i++)
+        ocp_nlp_solver_opts_set_at_stage(nlp_config, nlp_opts, i, "dynamics_num_quads", &num_quads_val);
+{%- endif %}
 
     // set up sim_method_jac_reuse
     {%- set all_equal = true %}
@@ -3619,7 +3626,7 @@ int {{ name }}_acados_free({{ name }}_solver_capsule* capsule)
     /* free external function */
     // dynamics
 {%- if solver_options.N_horizon > 0 %}
-{%- if solver_options.integrator_type == "IRK" %}
+{%- if solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
     for (int i = 0; i < N; i++)
     {
         external_function_external_param_{{ model.dyn_ext_fun_type }}_free(&capsule->impl_dae_fun[i]);
@@ -3628,7 +3635,7 @@ int {{ name }}_acados_free({{ name }}_solver_capsule* capsule)
         {% if code_gen_options.sens_forw_p %}
             external_function_external_param_{{ model.dyn_ext_fun_type }}_free(&capsule->impl_dae_jac_p[i]);
         {% endif %}
-    {%- if solver_options.hessian_approx == "EXACT" %}
+    {%- if code_gen_options.generate_hess %}
         external_function_external_param_{{ model.dyn_ext_fun_type }}_free(&capsule->impl_dae_hess[i]);
     {%- endif %}
     }
@@ -3638,7 +3645,7 @@ int {{ name }}_acados_free({{ name }}_solver_capsule* capsule)
     {% if code_gen_options.sens_forw_p %}
         free(capsule->impl_dae_jac_p);
     {% endif %}
-    {%- if solver_options.hessian_approx == "EXACT" %}
+    {%- if code_gen_options.generate_hess %}
     free(capsule->impl_dae_hess);
     {%- endif %}
 
@@ -3988,11 +3995,21 @@ int {{ name }}_acados_custom_update({{ name }}_solver_capsule* capsule, double* 
 }
 
 
-int {{ name }}_acados_get_irk_stages({{ name }}_solver_capsule* capsule, double* out, int out_len)
+int {{ name }}_acados_get_stages({{ name }}_solver_capsule* capsule, double* out, int out_len)
 {
     const int N = {{ dims.N }};
 
-{% if solver_options.integrator_type == "IRK" %}
+{%- if solver_options.integrator_type == "IRK" %}
+  {%- set mem_type = "sim_irk_memory" %}
+  {%- set p = "irk" %}
+  {%- set stage_traj = "irk_export_K_traj" %}
+{%- elif solver_options.integrator_type == "IRM" %}
+  {%- set mem_type = "sim_irm_memory" %}
+  {%- set p = "irm" %}
+  {%- set stage_traj = "irm_export_Y_traj" %}
+{%- endif %}
+
+{% if solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
     int expected_len = 0;
 
     for (int k = 0; k < N; ++k)
@@ -4002,12 +4019,12 @@ int {{ name }}_acados_get_irk_stages({{ name }}_solver_capsule* capsule, double*
         if (sim_solver_k == NULL)
             return 2;
 
-        sim_irk_memory *irk_mem = (sim_irk_memory *) sim_solver_k;
-        const int nx = irk_mem->irk_export_nx;
-        const int nz = irk_mem->irk_export_nz;
-        const int ns = irk_mem->irk_export_ns;
+        {{ mem_type }} *sim_mem = ({{ mem_type }} *) sim_solver_k;
+        const int nx = sim_mem->{{ p }}_export_nx;
+        const int nz = sim_mem->{{ p }}_export_nz;
+        const int ns = sim_mem->{{ p }}_export_ns;
 
-        expected_len += irk_mem->irk_export_num_steps * (nx + (nx + nz) * ns);
+        expected_len += sim_mem->{{ p }}_export_num_steps * (nx + (nx + nz) * ns);
     }
 
     if (out_len != expected_len)
@@ -4022,26 +4039,26 @@ int {{ name }}_acados_get_irk_stages({{ name }}_solver_capsule* capsule, double*
         if (sim_solver_k == NULL)
             return 2;
 
-        sim_irk_memory *irk_mem = (sim_irk_memory *) sim_solver_k;
+        {{ mem_type }} *sim_mem = ({{ mem_type }} *) sim_solver_k;
 
-        if (irk_mem->irk_export_xn_traj == NULL)
+        if (sim_mem->{{ p }}_export_xn_traj == NULL)
             return 3;
-        if (irk_mem->irk_export_K_traj == NULL)
+        if (sim_mem->{{ stage_traj }} == NULL)
             return 4;
 
-        const int nx = irk_mem->irk_export_nx;
-        const int nz = irk_mem->irk_export_nz;
-        const int ns = irk_mem->irk_export_ns;
-        const int num_steps = irk_mem->irk_export_num_steps;
+        const int nx = sim_mem->{{ p }}_export_nx;
+        const int nz = sim_mem->{{ p }}_export_nz;
+        const int ns = sim_mem->{{ p }}_export_ns;
+        const int num_steps = sim_mem->{{ p }}_export_num_steps;
         const int nK = (nx + nz) * ns;
 
         memcpy(out + off,
-               irk_mem->irk_export_xn_traj,
+               sim_mem->{{ p }}_export_xn_traj,
                num_steps * nx * sizeof(double));
         off += num_steps * nx;
 
         memcpy(out + off,
-               irk_mem->irk_export_K_traj,
+               sim_mem->{{ stage_traj }},
                num_steps * nK * sizeof(double));
         off += num_steps * nK;
     }

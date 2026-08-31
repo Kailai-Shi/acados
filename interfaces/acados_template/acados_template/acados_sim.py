@@ -42,6 +42,7 @@ class AcadosSimOptions:
         # NOTE: internal names have sim_method_ prefix for intercompatibility of sim and ocp templates
         # ints
         self.__sim_method_num_stages = 4
+        self.__sim_method_num_quads = 5
         self.__sim_method_num_steps = 1
         self.__sim_method_newton_iter = 3
         # doubles
@@ -69,7 +70,7 @@ class AcadosSimOptions:
 
     @integrator_type.setter
     def integrator_type(self, integrator_type):
-        integrator_types = ('ERK', 'IRK', 'GNSF')
+        integrator_types = ('ERK', 'IRK', 'GNSF', 'IRM')
         if integrator_type in integrator_types:
             self.__integrator_type = integrator_type
         else:
@@ -87,6 +88,26 @@ class AcadosSimOptions:
             self.__sim_method_num_stages = num_stages
         else:
             raise ValueError('Invalid num_stages value. num_stages must be an integer.')
+
+    @property
+    def sim_method_num_quads(self):
+        """
+        Number of quadrature nodes used to sample the integrated residual.
+
+        Only used by integrator_type == 'IRM'. Must be > sim_method_num_stages.
+        Unlike sim_method_num_stages this cannot vary per shooting interval.
+
+        Type: int > 0
+        Default: 5
+        """
+        return self.__sim_method_num_quads
+
+    @sim_method_num_quads.setter
+    def sim_method_num_quads(self, sim_method_num_quads):
+        if is_scalar_integer(sim_method_num_quads) and sim_method_num_quads > 0:
+            self.__sim_method_num_quads = sim_method_num_quads
+        else:
+            raise ValueError('Invalid sim_method_num_quads value. sim_method_num_quads must be a positive integer.')
 
     @property
     def num_steps(self):
@@ -233,7 +254,8 @@ class AcadosSimOptions:
         """Collocation type: relevant for implicit integrators
         -- string in {'GAUSS_RADAU_IIA', 'GAUSS_LEGENDRE', 'EXPLICIT_RUNGE_KUTTA'}.
 
-        Default: GAUSS_LEGENDRE.
+        Default: GAUSS_LEGENDRE. integrator_type 'IRM' supports only GAUSS_RADAU_IIA and
+        make_consistent overrides the value for it.
 
         .. note:: GAUSS_LEGENDRE tableaus yield integration methods that are A-stable, but not L-stable and have order `2 * num_stages`,
         .. note:: GAUSS_RADAU_IIA tableaus yield integration methods that are L-stable and have order `2 * num_stages - 1`.
@@ -461,9 +483,24 @@ class AcadosSim:
         if self.code_gen_options.sens_forw_p and self.solver_options.integrator_type not in {'ERK', 'IRK'}:
             raise ValueError("Option sens_forw_p=True is currently only supported for integrator_type={'ERK','IRK'}.")
 
+        if self.solver_options.integrator_type == 'IRM':
+            if self.solver_options.collocation_type != 'GAUSS_RADAU_IIA':
+                warnings.warn(f"integrator_type='IRM' supports only collocation_type='GAUSS_RADAU_IIA', "
+                              f"overriding collocation_type='{self.solver_options.collocation_type}'.")
+                self.solver_options.collocation_type = 'GAUSS_RADAU_IIA'
+            if (self.solver_options.sens_adj or self.solver_options.sens_hess) \
+                    and not self.solver_options.sens_forw:
+                raise ValueError(
+                    "integrator_type='IRM' needs sens_forw=True for sens_adj and sens_hess: the "
+                    "backward sweep reuses the forward sensitivity of each sub-step.")
+            if self.solver_options.sim_method_num_quads <= self.solver_options.num_stages:
+                raise ValueError(
+                    f"sim_method_num_quads ({self.solver_options.sim_method_num_quads}) must be > "
+                    f"num_stages ({self.solver_options.num_stages}) for integrator_type='IRM'.")
+
         if self.solver_options.integrator_type == 'ERK':
             assert not is_empty(self.model.f_expl_expr), "For the ERK integrator, AcadosModel.f_expl_expr should be provided."
-        if self.solver_options.integrator_type in {'IRK', 'GNSF'}:
+        if self.solver_options.integrator_type in {'IRK', 'GNSF', 'IRM'}:
             assert not is_empty(self.model.f_impl_expr), f"For the {self.solver_options.integrator_type} integrator, AcadosModel.f_impl_expr should be provided."
 
         # TODO the following can be removed once the deprecated options are removed
@@ -659,13 +696,13 @@ class AcadosSim:
         check_casadi_version()
         if integrator_type == 'ERK':
             generate_c_code_explicit_ode(context, self.model, model_dir)
-        elif integrator_type == 'IRK':
+        elif integrator_type in ('IRK', 'IRM'):
             generate_c_code_implicit_ode(context, self.model, model_dir)
         elif integrator_type == 'GNSF':
             generate_c_code_gnsf(context, self.model, model_dir)
         else:
             raise ValueError('Invalid integrator_type value. Possible values are:\n\n' \
-                    + ',\n'.join(['ERK', 'IRK', 'GNSF']) + '.\n\nYou have: ' + integrator_type + '.\n\n')
+                    + ',\n'.join(['ERK', 'IRK', 'GNSF', 'IRM']) + '.\n\nYou have: ' + integrator_type + '.\n\n')
 
         context.finalize()
         self.__external_function_files_model = context.get_external_function_file_list(ocp_specific=False)

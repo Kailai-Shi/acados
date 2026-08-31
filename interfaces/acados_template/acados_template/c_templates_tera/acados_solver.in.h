@@ -90,12 +90,12 @@ typedef struct {{ name }}_solver_capsule
 {% if solver_options.hessian_approx == "EXACT" %}
     external_function_external_param_casadi *expl_ode_hess;
 {%- endif %}
-{% elif solver_options.integrator_type == "IRK" %}
+{% elif solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
     external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_fun;
     external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_fun_jac_x_xdot_z;
     external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_jac_x_xdot_u_z;
     external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_jac_p;
-{% if solver_options.hessian_approx == "EXACT" %}
+{% if code_gen_options.generate_hess %}
     external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_hess;
 {%- endif %}
 {% elif solver_options.integrator_type == "LIFTED_IRK" %}
@@ -328,8 +328,8 @@ ACADOS_SYMBOL_EXPORT ocp_nlp_config *{{ name }}_acados_get_nlp_config({{ name }}
 ACADOS_SYMBOL_EXPORT void *{{ name }}_acados_get_nlp_opts({{ name }}_solver_capsule * capsule);
 ACADOS_SYMBOL_EXPORT ocp_nlp_dims *{{ name }}_acados_get_nlp_dims({{ name }}_solver_capsule * capsule);
 ACADOS_SYMBOL_EXPORT ocp_nlp_plan_t *{{ name }}_acados_get_nlp_plan({{ name }}_solver_capsule * capsule);
-/* exact IRK stage export: solver-local getter, no custom_update */
-ACADOS_SYMBOL_EXPORT int {{ name }}_acados_get_irk_stages(
+/* stage export: solver-local getter, no custom_update. IRK and IRM only */
+ACADOS_SYMBOL_EXPORT int {{ name }}_acados_get_stages(
     {{ name }}_solver_capsule* capsule,
     double* out,
     int out_len

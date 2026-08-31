@@ -1013,6 +1013,21 @@ classdef AcadosOcp < handle
                 error('Option sens_forw_p=true is currently only supported for integrator_type = ERK and IRK.');
             end
 
+            if strcmp(opts.integrator_type, 'IRM')
+                if ~strcmp(opts.collocation_type, 'GAUSS_RADAU_IIA')
+                    warning(['integrator_type = IRM supports only collocation_type = GAUSS_RADAU_IIA, ', ...
+                        'overriding collocation_type = ', opts.collocation_type, '.']);
+                    opts.collocation_type = 'GAUSS_RADAU_IIA';
+                end
+                if strcmp(opts.cost_discretization, 'INTEGRATOR')
+                    error('integrator_type = IRM does not support cost_discretization = INTEGRATOR yet.');
+                end
+                if opts.sim_method_num_quads <= max(opts.sim_method_num_stages)
+                    error(['sim_method_num_quads (', num2str(opts.sim_method_num_quads), ') must be > ', ...
+                        'sim_method_num_stages (', num2str(max(opts.sim_method_num_stages)), ') for integrator_type = IRM.']);
+                end
+            end
+
             % integrator: num_stages
             if ~isempty(opts.sim_method_num_stages)
                 if (strcmp(opts.integrator_type, "ERK"))
@@ -1045,7 +1060,7 @@ classdef AcadosOcp < handle
                     assert(~isempty(self.model.f_expl_expr), 'For the ERK integrator, AcadosModel.f_expl_expr should be provided.')
                 case 'ERK_WITH_COST'
                     assert(~isempty(self.model.f_expl_expr_with_cost), ['For the ', opts.integrator_type, ' integrator, AcadosModel.f_expl_expr_with_cost should be provided.'])
-                case {'IRK', 'LIFTED_IRK', 'GNSF'}
+                case {'IRK', 'LIFTED_IRK', 'GNSF', 'IRM'}
                     assert(~isempty(self.model.f_impl_expr), ['For the ', opts.integrator_type, ' integrator, AcadosModel.f_impl_expr should be provided.'])
                 case 'DISCRETE'
                     assert(~isempty(self.model.disc_dyn_expr), 'For the DISCRETE integrator, AcadosModel.disc_dyn_expr should be provided.')
@@ -1116,7 +1131,7 @@ classdef AcadosOcp < handle
             if ~ismember(opts.hpipm_mode, hpipm_modes)
                 error(['Invalid hpipm_mode: ', opts.hpipm_mode, '. Available options are: ', strjoin(hpipm_modes, ', ')]);
             end
-            INTEGRATOR_TYPES = {'ERK', 'ERK_WITH_COST', 'IRK', 'GNSF', 'DISCRETE', 'LIFTED_IRK'};
+            INTEGRATOR_TYPES = {'ERK', 'ERK_WITH_COST', 'IRK', 'GNSF', 'DISCRETE', 'LIFTED_IRK', 'IRM'};
             if ~ismember(opts.integrator_type, INTEGRATOR_TYPES)
                 error(['Invalid integrator_type: ', opts.integrator_type, '. Available options are: ', strjoin(INTEGRATOR_TYPES, ', ')]);
             end
@@ -1892,7 +1907,7 @@ classdef AcadosOcp < handle
                         generate_c_code_explicit_ode(context, ocp.model, model_dir);
                     case 'ERK_WITH_COST'
                         generate_c_code_explicit_ode_with_cost_state(context, ocp.model, model_dir);
-                    case 'IRK'
+                    case {'IRK', 'IRM'}
                         generate_c_code_implicit_ode(context, ocp.model, model_dir);
                     case 'LIFTED_IRK'
                         if ~(isempty(ocp.model.t) || length(ocp.model.t) == 0)
@@ -1992,7 +2007,7 @@ classdef AcadosOcp < handle
             end
 
             if self.solver_options.sim_method_export_stages
-                template_list{end+1} = {fullfile(matlab_template_path, 'acados_mex_get_irk_stages.in.c'), ['acados_mex_get_irk_stages_', self.name, '.c']};
+                template_list{end+1} = {fullfile(matlab_template_path, 'acados_mex_get_stages.in.c'), ['acados_mex_get_stages_', self.name, '.c']};
                 template_list{end+1} = {fullfile(matlab_template_path, 'acados_mex_get_butcher_tableau.in.c'), ['acados_mex_get_butcher_tableau_', self.name, '.c']};
             end
 

@@ -1021,6 +1021,20 @@ class AcadosOcp:
         if self.code_gen_options.sens_forw_p and opts.integrator_type not in {'ERK', 'IRK'}:
             raise ValueError("Option sens_forw_p=True is currently only supported for integrator_type={'ERK','IRK'}.")
 
+        if opts.integrator_type == 'IRM':
+            if opts.collocation_type != 'GAUSS_RADAU_IIA':
+                warnings.warn(f"integrator_type='IRM' supports only collocation_type='GAUSS_RADAU_IIA', "
+                              f"overriding collocation_type='{opts.collocation_type}'.")
+                opts.collocation_type = 'GAUSS_RADAU_IIA'
+            if opts.cost_discretization == 'INTEGRATOR':
+                raise ValueError("integrator_type='IRM' does not support cost_discretization='INTEGRATOR' yet.")
+            if opts.sim_method_num_quads <= np.max(opts.sim_method_num_stages):
+                raise ValueError(
+                    f"sim_method_num_quads ({opts.sim_method_num_quads}) must be > "
+                    f"sim_method_num_stages ({np.max(opts.sim_method_num_stages)}) for "
+                    "integrator_type='IRM'.")
+
+
         # num_steps
         if isinstance(opts.sim_method_num_steps, np.ndarray) and opts.sim_method_num_steps.size == 1:
             opts.sim_method_num_steps = opts.sim_method_num_steps.item()
@@ -1060,7 +1074,7 @@ class AcadosOcp:
         # check expression for the specified integrator type
         if opts.integrator_type == 'ERK':
             assert not is_empty(self.model.f_expl_expr), "For the ERK integrator, AcadosModel.f_expl_expr should be provided."
-        elif opts.integrator_type in {'IRK', 'LIFTED_IRK', 'GNSF'}:
+        elif opts.integrator_type in {'IRK', 'LIFTED_IRK', 'GNSF', 'IRM'}:
             assert not is_empty(self.model.f_impl_expr), f"For the {opts.integrator_type} integrator, AcadosModel.f_impl_expr should be provided."
         elif opts.integrator_type == 'DISCRETE':
             assert not is_empty(self.model.disc_dyn_expr), "For the DISCRETE integrator, AcadosModel.disc_dyn_expr should be provided."
@@ -1732,7 +1746,7 @@ class AcadosOcp:
                 generate_c_code_explicit_ode(context, model, model_dir)
             elif self.solver_options.integrator_type == 'ERK_WITH_COST':
                 generate_c_code_explicit_ode_with_cost_state(context, model, model_dir)
-            elif self.solver_options.integrator_type == 'IRK':
+            elif self.solver_options.integrator_type in ('IRK', 'IRM'):
                 generate_c_code_implicit_ode(context, model, model_dir)
             elif self.solver_options.integrator_type == 'LIFTED_IRK':
                 if model.t != []:

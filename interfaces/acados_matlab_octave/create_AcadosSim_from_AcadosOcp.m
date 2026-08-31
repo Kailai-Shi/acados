@@ -33,6 +33,7 @@ function sim = create_AcadosSim_from_AcadosOcp(ocp)
     sim.solver_options.collocation_type = ocp.solver_options.collocation_type;
     sim.solver_options.Tsim = ocp.solver_options.Tsim;
     sim.solver_options.num_stages = ocp.solver_options.sim_method_num_stages(1);
+    sim.solver_options.num_quads = ocp.solver_options.sim_method_num_quads;
     sim.solver_options.num_steps = ocp.solver_options.sim_method_num_steps(1);
     sim.solver_options.newton_iter = ocp.solver_options.sim_method_newton_iter(1);
     sim.solver_options.newton_tol = ocp.solver_options.sim_method_newton_tol(1);
