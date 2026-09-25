@@ -92,7 +92,7 @@ int {{ name }}_acados_sim_create({{ name }}_sim_solver_capsule * capsule)
     external_function_opts_set_to_default(&ext_fun_opts);
     ext_fun_opts.external_workspace = false;
 
-    {% if solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
+    {% if solver_options.integrator_type == "IRK" %}
     capsule->sim_impl_dae_fun = (external_function_param_{{ model.dyn_ext_fun_type }} *) malloc(sizeof(external_function_param_{{ model.dyn_ext_fun_type }}));
     capsule->sim_impl_dae_fun_jac_x_xdot_z = (external_function_param_{{ model.dyn_ext_fun_type }} *) malloc(sizeof(external_function_param_{{ model.dyn_ext_fun_type }}));
     capsule->sim_impl_dae_jac_x_xdot_u_z = (external_function_param_{{ model.dyn_ext_fun_type }} *) malloc(sizeof(external_function_param_{{ model.dyn_ext_fun_type }}));
@@ -154,6 +154,38 @@ int {{ name }}_acados_sim_create({{ name }}_sim_solver_capsule * capsule)
     capsule->sim_impl_dae_hess->casadi_n_in = &{{ model.name }}_impl_dae_hess_n_in;
     capsule->sim_impl_dae_hess->casadi_n_out = &{{ model.name }}_impl_dae_hess_n_out;
     external_function_param_{{ model.dyn_ext_fun_type }}_create(capsule->sim_impl_dae_hess, np, &ext_fun_opts);
+{%- endif %}
+
+    {% elif solver_options.integrator_type == "IRM" %}
+    capsule->sim_impl_dae_fun = (external_function_param_casadi *) malloc(sizeof(external_function_param_casadi));
+    capsule->sim_impl_dae_fun_jac_x_xdot_u_z = (external_function_param_casadi *) malloc(sizeof(external_function_param_casadi));
+
+    // external functions (implicit model)
+    capsule->sim_impl_dae_fun->casadi_fun = &{{ model.name }}_impl_dae_fun;
+    capsule->sim_impl_dae_fun->casadi_work = &{{ model.name }}_impl_dae_fun_work;
+    capsule->sim_impl_dae_fun->casadi_sparsity_in = &{{ model.name }}_impl_dae_fun_sparsity_in;
+    capsule->sim_impl_dae_fun->casadi_sparsity_out = &{{ model.name }}_impl_dae_fun_sparsity_out;
+    capsule->sim_impl_dae_fun->casadi_n_in = &{{ model.name }}_impl_dae_fun_n_in;
+    capsule->sim_impl_dae_fun->casadi_n_out = &{{ model.name }}_impl_dae_fun_n_out;
+    external_function_param_casadi_create(capsule->sim_impl_dae_fun, np, &ext_fun_opts);
+
+    capsule->sim_impl_dae_fun_jac_x_xdot_u_z->casadi_fun = &{{ model.name }}_impl_dae_fun_jac_x_xdot_u_z;
+    capsule->sim_impl_dae_fun_jac_x_xdot_u_z->casadi_work = &{{ model.name }}_impl_dae_fun_jac_x_xdot_u_z_work;
+    capsule->sim_impl_dae_fun_jac_x_xdot_u_z->casadi_sparsity_in = &{{ model.name }}_impl_dae_fun_jac_x_xdot_u_z_sparsity_in;
+    capsule->sim_impl_dae_fun_jac_x_xdot_u_z->casadi_sparsity_out = &{{ model.name }}_impl_dae_fun_jac_x_xdot_u_z_sparsity_out;
+    capsule->sim_impl_dae_fun_jac_x_xdot_u_z->casadi_n_in = &{{ model.name }}_impl_dae_fun_jac_x_xdot_u_z_n_in;
+    capsule->sim_impl_dae_fun_jac_x_xdot_u_z->casadi_n_out = &{{ model.name }}_impl_dae_fun_jac_x_xdot_u_z_n_out;
+    external_function_param_casadi_create(capsule->sim_impl_dae_fun_jac_x_xdot_u_z, np, &ext_fun_opts);
+
+{%- if code_gen_options.generate_hess %}
+    capsule->sim_impl_dae_hess = (external_function_param_casadi *) malloc(sizeof(external_function_param_casadi));
+    capsule->sim_impl_dae_hess->casadi_fun = &{{ model.name }}_impl_dae_hess;
+    capsule->sim_impl_dae_hess->casadi_work = &{{ model.name }}_impl_dae_hess_work;
+    capsule->sim_impl_dae_hess->casadi_sparsity_in = &{{ model.name }}_impl_dae_hess_sparsity_in;
+    capsule->sim_impl_dae_hess->casadi_sparsity_out = &{{ model.name }}_impl_dae_hess_sparsity_out;
+    capsule->sim_impl_dae_hess->casadi_n_in = &{{ model.name }}_impl_dae_hess_n_in;
+    capsule->sim_impl_dae_hess->casadi_n_out = &{{ model.name }}_impl_dae_hess_n_out;
+    external_function_param_casadi_create(capsule->sim_impl_dae_hess, np, &ext_fun_opts);
 {%- endif %}
 
     {% elif solver_options.integrator_type == "ERK" %}
@@ -357,7 +389,7 @@ int {{ name }}_acados_sim_create({{ name }}_sim_solver_capsule * capsule)
                {{ name }}_sim_in, "T", &Tsim);
 
     // model functions
-{%- if solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
+{%- if solver_options.integrator_type == "IRK" %}
     {{ name }}_sim_config->model_set({{ name }}_sim_in->model,
                  "impl_ode_fun", capsule->sim_impl_dae_fun);
     {{ name }}_sim_config->model_set({{ name }}_sim_in->model,
@@ -368,6 +400,16 @@ int {{ name }}_acados_sim_create({{ name }}_sim_solver_capsule * capsule)
         {{ name }}_sim_config->model_set({{ name }}_sim_in->model,
                      "impl_dae_jac_p", capsule->sim_impl_dae_jac_p);
     {% endif %}
+{%- if code_gen_options.generate_hess %}
+    {{ name }}_sim_config->model_set({{ name }}_sim_in->model,
+                "impl_dae_hess", capsule->sim_impl_dae_hess);
+{%- endif %}
+
+{%- elif solver_options.integrator_type == "IRM" %}
+    {{ name }}_sim_config->model_set({{ name }}_sim_in->model,
+                 "impl_ode_fun", capsule->sim_impl_dae_fun);
+    {{ name }}_sim_config->model_set({{ name }}_sim_in->model,
+                 "impl_ode_fun_jac_x_xdot_u_z", capsule->sim_impl_dae_fun_jac_x_xdot_u_z);
 {%- if code_gen_options.generate_hess %}
     {{ name }}_sim_config->model_set({{ name }}_sim_in->model,
                 "impl_dae_hess", capsule->sim_impl_dae_hess);
@@ -509,7 +551,7 @@ int {{ name }}_acados_sim_free({{ name }}_sim_solver_capsule *capsule)
     sim_config_destroy(capsule->acados_sim_config);
 
     // free external function
-{%- if solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
+{%- if solver_options.integrator_type == "IRK" %}
     external_function_param_{{ model.dyn_ext_fun_type }}_free(capsule->sim_impl_dae_fun);
     external_function_param_{{ model.dyn_ext_fun_type }}_free(capsule->sim_impl_dae_fun_jac_x_xdot_z);
     external_function_param_{{ model.dyn_ext_fun_type }}_free(capsule->sim_impl_dae_jac_x_xdot_u_z);
@@ -524,6 +566,15 @@ int {{ name }}_acados_sim_free({{ name }}_sim_solver_capsule *capsule)
     {% endif %}
 {%- if code_gen_options.generate_hess %}
     external_function_param_{{ model.dyn_ext_fun_type }}_free(capsule->sim_impl_dae_hess);
+    free(capsule->sim_impl_dae_hess);
+{%- endif %}
+{%- elif solver_options.integrator_type == "IRM" %}
+    external_function_param_casadi_free(capsule->sim_impl_dae_fun);
+    external_function_param_casadi_free(capsule->sim_impl_dae_fun_jac_x_xdot_u_z);
+    free(capsule->sim_impl_dae_fun);
+    free(capsule->sim_impl_dae_fun_jac_x_xdot_u_z);
+{%- if code_gen_options.generate_hess %}
+    external_function_param_casadi_free(capsule->sim_impl_dae_hess);
     free(capsule->sim_impl_dae_hess);
 {%- endif %}
 {%- elif solver_options.integrator_type == "ERK" %}
@@ -585,13 +636,19 @@ int {{ name }}_acados_sim_update_params({{ name }}_sim_solver_capsule *capsule, 
 {%- if hessian_approx == "EXACT" %}
     capsule->sim_expl_ode_hess[0].set_param(capsule->sim_expl_ode_hess, p);
 {%- endif %}
-{%- elif solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
+{%- elif solver_options.integrator_type == "IRK" %}
     capsule->sim_impl_dae_fun[0].set_param(capsule->sim_impl_dae_fun, p);
     capsule->sim_impl_dae_fun_jac_x_xdot_z[0].set_param(capsule->sim_impl_dae_fun_jac_x_xdot_z, p);
     capsule->sim_impl_dae_jac_x_xdot_u_z[0].set_param(capsule->sim_impl_dae_jac_x_xdot_u_z, p);
     {% if code_gen_options.sens_forw_p %}
         capsule->sim_impl_dae_jac_p[0].set_param(capsule->sim_impl_dae_jac_p, p);
     {% endif %}
+{%- if code_gen_options.generate_hess %}
+    capsule->sim_impl_dae_hess[0].set_param(capsule->sim_impl_dae_hess, p);
+{%- endif %}
+{%- elif solver_options.integrator_type == "IRM" %}
+    capsule->sim_impl_dae_fun[0].set_param(capsule->sim_impl_dae_fun, p);
+    capsule->sim_impl_dae_fun_jac_x_xdot_u_z[0].set_param(capsule->sim_impl_dae_fun_jac_x_xdot_u_z, p);
 {%- if code_gen_options.generate_hess %}
     capsule->sim_impl_dae_hess[0].set_param(capsule->sim_impl_dae_hess, p);
 {%- endif %}

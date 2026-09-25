@@ -643,7 +643,7 @@ void {{ name }}_acados_create_setup_functions({{ name }}_solver_capsule* capsule
         }
         {%- endif %}
 
-    {% elif solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
+    {% elif solver_options.integrator_type == "IRK" %}
         // implicit dae
         capsule->impl_dae_fun = (external_function_external_param_{{ model.dyn_ext_fun_type }} *) malloc(sizeof(external_function_external_param_{{ model.dyn_ext_fun_type }})*N);
         for (int i = 0; i < N; i++) {
@@ -686,6 +686,25 @@ void {{ name }}_acados_create_setup_functions({{ name }}_solver_capsule* capsule
         {%- endif %}
         }
         {% endif %}
+
+        {%- if code_gen_options.generate_hess %}
+        capsule->impl_dae_hess = (external_function_external_param_casadi *) malloc(sizeof(external_function_external_param_casadi)*N);
+        for (int i = 0; i < N; i++) {
+            MAP_CASADI_FNC(impl_dae_hess[i], {{ model.name }}_impl_dae_hess);
+        }
+        {%- endif %}
+        
+    {% elif solver_options.integrator_type == "IRM" %}
+        // implicit dae
+        capsule->impl_dae_fun = (external_function_external_param_casadi *) malloc(sizeof(external_function_external_param_casadi)*N);
+        for (int i = 0; i < N; i++) {
+            MAP_CASADI_FNC(impl_dae_fun[i], {{ model.name }}_impl_dae_fun);
+        }
+
+        capsule->impl_dae_fun_jac_x_xdot_u_z = (external_function_external_param_casadi *) malloc(sizeof(external_function_external_param_casadi)*N);
+        for (int i = 0; i < N; i++) {
+            MAP_CASADI_FNC(impl_dae_fun_jac_x_xdot_u_z[i], {{ model.name }}_impl_dae_fun_jac_x_xdot_u_z);
+        }
 
         {%- if code_gen_options.generate_hess %}
         capsule->impl_dae_hess = (external_function_external_param_casadi *) malloc(sizeof(external_function_external_param_casadi)*N);
@@ -2198,7 +2217,7 @@ void {{ name }}_acados_create_setup_nlp_in({{ name }}_solver_capsule* capsule, c
         {%- if solver_options.hessian_approx == "EXACT" or solver_options.integrator_type == "ERK_WITH_COST"%}
         ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i, "expl_ode_hess", &capsule->expl_ode_hess[i]);
         {%- endif %}
-    {%- elif solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
+    {%- elif solver_options.integrator_type == "IRK" %}
         ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i, "impl_dae_fun", &capsule->impl_dae_fun[i]);
         ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i,
                                    "impl_dae_fun_jac_x_xdot_z", &capsule->impl_dae_fun_jac_x_xdot_z[i]);
@@ -2207,6 +2226,13 @@ void {{ name }}_acados_create_setup_nlp_in({{ name }}_solver_capsule* capsule, c
         {% if code_gen_options.sens_forw_p %}
             ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i, "impl_dae_jac_p", &capsule->impl_dae_jac_p[i]);
         {% endif %}
+        {%- if code_gen_options.generate_hess %}
+        ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i, "impl_dae_hess", &capsule->impl_dae_hess[i]);
+        {%- endif %}
+    {%- elif solver_options.integrator_type == "IRM" %}
+        ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i, "impl_dae_fun", &capsule->impl_dae_fun[i]);
+        ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i,
+                                   "impl_dae_fun_jac_x_xdot_u_z", &capsule->impl_dae_fun_jac_x_xdot_u_z[i]);
         {%- if code_gen_options.generate_hess %}
         ocp_nlp_dynamics_model_set_external_param_fun(nlp_config, nlp_dims, nlp_in, i, "impl_dae_hess", &capsule->impl_dae_hess[i]);
         {%- endif %}
@@ -3626,7 +3652,7 @@ int {{ name }}_acados_free({{ name }}_solver_capsule* capsule)
     /* free external function */
     // dynamics
 {%- if solver_options.N_horizon > 0 %}
-{%- if solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
+{%- if solver_options.integrator_type == "IRK" %}
     for (int i = 0; i < N; i++)
     {
         external_function_external_param_{{ model.dyn_ext_fun_type }}_free(&capsule->impl_dae_fun[i]);
@@ -3645,6 +3671,21 @@ int {{ name }}_acados_free({{ name }}_solver_capsule* capsule)
     {% if code_gen_options.sens_forw_p %}
         free(capsule->impl_dae_jac_p);
     {% endif %}
+    {%- if code_gen_options.generate_hess %}
+    free(capsule->impl_dae_hess);
+    {%- endif %}
+
+{%- elif solver_options.integrator_type == "IRM" %}
+    for (int i = 0; i < N; i++)
+    {
+        external_function_external_param_{{ model.dyn_ext_fun_type }}_free(&capsule->impl_dae_fun[i]);
+        external_function_external_param_{{ model.dyn_ext_fun_type }}_free(&capsule->impl_dae_fun_jac_x_xdot_u_z[i]);
+    {%- if code_gen_options.generate_hess %}
+        external_function_external_param_{{ model.dyn_ext_fun_type }}_free(&capsule->impl_dae_hess[i]);
+    {%- endif %}
+    }
+    free(capsule->impl_dae_fun);
+    free(capsule->impl_dae_fun_jac_x_xdot_u_z);
     {%- if code_gen_options.generate_hess %}
     free(capsule->impl_dae_hess);
     {%- endif %}

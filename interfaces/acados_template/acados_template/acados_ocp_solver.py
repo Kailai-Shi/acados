@@ -661,13 +661,16 @@ class AcadosOcpSolver:
         def coeffs(ns):
             if ns not in cache:
                 _, _, c_nodes = self.get_butcher_tableau(ns)
+                basis_z = lagrange(c_nodes)
                 if integrator_type == 'IRK':
-                    basis = lagrange(c_nodes)
+                    basis = basis_z
                     aux = np.array([[np.polyval(np.polyint(p), t) for p in basis] for t in theta])
                 else:
                     basis = lagrange(np.concatenate(([0.0], c_nodes)))
                     aux = np.array([[np.polyval(np.polyder(p), t) for p in basis] for t in theta])
-                cache[ns] = (np.array([[np.polyval(p, t) for p in basis] for t in theta]), aux)
+                val = np.array([[np.polyval(p, t) for p in basis] for t in theta])
+                val_z = val if basis is basis_z else np.array([[np.polyval(p, t) for p in basis_z] for t in theta])
+                cache[ns] = (val, aux, val_z)
             return cache[ns]
 
         model = self.ocp.model
@@ -684,7 +687,7 @@ class AcadosOcpSolver:
 
         for k in range(N):
             ns, num_steps = int(ns_all[k]), int(steps_all[k])
-            val, aux = coeffs(ns)
+            val, aux, val_z = coeffs(ns)
             h = time_steps[k] / num_steps
             t_stage = float(time_steps[:k].sum())
             u_k = self.get(k, "u")
@@ -704,10 +707,10 @@ class AcadosOcpSolver:
                     xdot_p = val @ kx
                     z_p = val @ kz
                 else:
-                    V = np.vstack((xn, st.reshape(ns, nx)))
+                    V = np.vstack((xn, st[: ns * nx].reshape(ns, nx)))
                     x_p = val @ V
                     xdot_p = (aux @ V) / h
-                    z_p = np.zeros((nQ, nz))
+                    z_p = val_z @ st[ns * nx :].reshape(ns, nz)
 
                 for i, t in enumerate(theta):
                     vals = {"x": x_p[i], "xdot": xdot_p[i], "u": u_k, "z": z_p[i], "p": p_k, "t": t_stage + (ss + t) * h}

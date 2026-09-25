@@ -90,11 +90,17 @@ typedef struct {{ name }}_solver_capsule
 {% if solver_options.hessian_approx == "EXACT" %}
     external_function_external_param_casadi *expl_ode_hess;
 {%- endif %}
-{% elif solver_options.integrator_type == "IRK" or solver_options.integrator_type == "IRM" %}
+{% elif solver_options.integrator_type == "IRK" %}
     external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_fun;
     external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_fun_jac_x_xdot_z;
     external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_jac_x_xdot_u_z;
     external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_jac_p;
+{% if code_gen_options.generate_hess %}
+    external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_hess;
+{%- endif %}
+{% elif solver_options.integrator_type == "IRM" %}
+    external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_fun;
+    external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_fun_jac_x_xdot_u_z;
 {% if code_gen_options.generate_hess %}
     external_function_external_param_{{ model.dyn_ext_fun_type }} *impl_dae_hess;
 {%- endif %}

@@ -49,18 +49,27 @@
  * over nq > ns Gauss-Legendre nodes tau_q. Because the residual is over-sampled,
  * r* != 0 at the minimiser, so Y* satisfies neither r = 0 nor collocation.
  *
- * The stage solve above fixes x_next. The linearisation is taken from a different
- * map: the square collocation system F_i = F( xdot_p(d_i), X_i, Z_i, u, t_i ) = 0 at
- * the ns state nodes, differentiated at Y*. It is square because each node carries
- * nx+nz equations and the pair (X_i, Z_i) of nx+nz unknowns. That system is linear
- * in F, so both S_forw and S_hess need only first and second derivatives of F -- see
- * sim_irm_forw() and sim_irm_hess_accumulate(). It is an approximation, since
- * F_i(Y*) != 0, but it costs no second derivatives in the forward pass.
+ * The stage solve above fixes x_next. The sensitivities linearise the stationarity
+ * condition with its test space frozen at the returned point,
  *
- * Equations are indexed by node, ns blocks of height nx+nz; unknowns are indexed
- * field-major. Both interpolants collapse at a state node -- x(d_i) = X_i and
- * z(d_i) = Z_i -- so only xdot is ever reconstructed there, and it is the sole route
- * by which the entry state x_n reaches the collocation system.
+ *     G(Y; xn, u) = Jq*' rq(Y; xn, u) = 0 ,     Jq* = Jq(Y*) held constant,
+ *
+ * whose Y-Jacobian at Y* is H = Jq'Jq -- the Gauss-Newton matrix the stage solve has
+ * already assembled and factorised. The sensitivity therefore reuses the solve's own
+ * Cholesky factor and stacked Jacobian instead of revisiting the model; the only new
+ * object is drq_dxu = d(rq)/d(xn,u) at fixed Y, filled beside Jq during assembly. A frozen
+ * test space keeps G linear in F, so S_hess needs only impl_ode_hess, called once per
+ * quadrature node. It is an approximation, since the true test space moves with Y,
+ * but it costs no second derivatives anywhere.
+ *
+ * The reuse requires Y, Jq and the factor to sit at the same point. The Newton loop
+ * tests each step before applying it, so an exit on newton_tol leaves them consistent
+ * as they stand; an exit on the iteration count does not, and the forward pass then
+ * re-assembles and re-factors once at the returned Y. jac_reuse instead freezes
+ * everything at its single assembly point, sensitivities included.
+ *
+ * Rows of the stacked system are indexed by quadrature node, nq blocks of height
+ * nx+nz, each scaled by sqrt(w_q); unknowns are indexed field-major.
  */
 
 #ifndef ACADOS_SIM_SIM_IRM_INTEGRATOR_H_
@@ -89,13 +98,10 @@ typedef struct
 
 typedef struct
 {
-    /* external functions -- the standard implicit set, no additional codegen */
-    // implicit ode residual F(xdot, x, z, u)
+    // implicit ode residual F(xdot, x, z, u); required by jac_reuse
     external_function_generic *impl_ode_fun;
-    // F & jac_x & jac_xdot & jac_z
-    external_function_generic *impl_ode_fun_jac_x_xdot_z;
-    // jac_x & jac_xdot & jac_u & jac_z
-    external_function_generic *impl_ode_jac_x_xdot_u_z;
+    // F & jac_x & jac_xdot & jac_u & jac_z; the assembly's one call per node
+    external_function_generic *impl_ode_fun_jac_x_xdot_u_z;
     // hessian of lambda^T F w.r.t. (x, xdot, z, u); required by sens_hess
     external_function_generic *impl_ode_hess;
 
@@ -119,15 +125,8 @@ typedef struct
     double *Eq;         // (nq x (ns+1)) row-major, Eq[q*(ns+1)+j] = L_j(q_node[q])
     double *Dq;         // (nq x (ns+1)) row-major, Dq[q*(ns+1)+j] = L_j'(q_node[q])
     double *Ez;         // (nq x ns)     row-major, Ez[q*ns+j]     = Lz_{j+1}(q_node[q])
-    double *Ds;         // (ns x (ns+1)) row-major, Ds[i*(ns+1)+j] = L_j'(s_node[i+1]),
-                        //                the differentiation matrix of the collocation system
     double *D_end;      // (ns+1)        D_end[j]  = L_j'(1),  for the xdot estimate
     double *Ez_0;       // (ns)          Ez_0[j]   = Lz_{j+1}(0), extrapolation for out->zn
-
-    /* scratch used only while building the grid */
-    double *tab_a;
-    double *tab_b;
-    void *tab_work;
 
     double *xdot;  // nx - guess for the state derivative, seeds the stage values
     double *z;     // nz - guess for the algebraic state, seeds the stage values
@@ -160,11 +159,10 @@ typedef struct
     struct blasfeo_dvec *zt;     // (nz) interpolated algebraic state at the same node
     struct blasfeo_dvec *rq;     // (nq*(nx+nz)) stacked residuals, block q scaled by sqrt(w_q)
     struct blasfeo_dvec *lambda;   // (nx+nu) adjoint state, seeded from S_adj
-    struct blasfeo_dvec *lambdaY;  // (nY) adjoint of the collocation system; indexed by
-                                   //      node, one (nx+nz) block per state node
+    struct blasfeo_dvec *lambdaY;  // (nY) adjoint mu of the frozen tangent system, H mu = -S' lambda_x
 
-    /* the Gauss-Newton stage system; used only inside the Newton loop */
-    struct blasfeo_dmat *Hmat;   // (nY, nY)      J'WJ
+    /* the Gauss-Newton stage system; arrays over sub-steps when the backward sweep needs them */
+    struct blasfeo_dmat *Hmat;   // (nY, nY)      J'WJ, overwritten by its Cholesky factor
     struct blasfeo_dmat *Jq;     // (nq*(nx+nz), nY)  stacked dr_q/dY, row block q scaled by sqrt(w_q)
 
     struct blasfeo_dmat df_dx;     // (nx+nz, nx)
@@ -172,20 +170,17 @@ typedef struct
     struct blasfeo_dmat df_du;     // (nx+nz, nu)
     struct blasfeo_dmat df_dz;     // (nx+nz, nz)
 
-    /* the collocation system that carries the linearisation. A single reused matrix
-     * when there is no backward sweep, an array over sub-steps when there is. */
-    struct blasfeo_dmat *dF_dY;   // (nY, nY)     jacobian of F over Y, then its LU
-    struct blasfeo_dmat *dF_dxu;  // (nY, nx+nu)  jacobian of F over the entry (xn, u)
-    struct blasfeo_dmat *dY_dxu;  // (nY, nx+nu)  holds -dY/d(x0,u) after the solve
-    struct blasfeo_dmat *S_forw;  // (nx, nx+nu)  one per sub-step boundary, num_steps+1
-    int *ipiv;                    // (nY) pivots, times num_steps under the sweep
+    struct blasfeo_dmat *drq_dxu;  // (nq*(nx+nz), nx+nu)  d(rq)/d(xn,u) at fixed Y, row block q scaled by sqrt(w_q)
+    struct blasfeo_dmat *dG_dxu;   // (nY, nx+nu)  Jq' drq_dxu, w.r.t. this sub-step's own entry
+    struct blasfeo_dmat *dY_dxu;   // (nY, nx+nu)  holds -dY/d(x0,u) after the solve
+    struct blasfeo_dmat *S_forw;   // (nx, nx+nu)  one per sub-step boundary, num_steps+1
 
     /* the sub-step context the backward sweep has to restore */
     struct blasfeo_dvec *xn_traj;  // num_steps x (nx)  sub-step entry states
     struct blasfeo_dvec *Y_traj;   // num_steps x (nY)  converged stage values
 
-    /* Hessian propagation. Hess holds only its upper triangle until the closing
-     * dtrtr_u, and dxkzu_dw0 is d(x, xdot, z, u)/d(x0, u) at one state node. */
+    /* Hessian propagation. Hess holds only its upper triangle until the closing dtrtr_u,
+     * and dxkzu_dw0 is d(x, xdot, z, u)/d(x0, u) at one quadrature node. */
     struct blasfeo_dmat Hess;           // (nx+nu, nx+nu)
     struct blasfeo_dmat f_hess;         // (2nx+nz+nu, 2nx+nz+nu) impl_ode_hess output
     struct blasfeo_dmat dxkzu_dw0;      // (2nx+nz+nu, nx+nu)

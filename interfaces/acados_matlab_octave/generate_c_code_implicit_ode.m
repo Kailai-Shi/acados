@@ -63,6 +63,9 @@ function generate_c_code_implicit_ode(context, model, model_dir)
     fun_name = [model.name,'_impl_dae_fun_jac_x_xdot_z'];
     context.add_function_definition(fun_name, {x, xdot, u, z, p}, {f_impl, jac_x, jac_xdot, jac_z}, model_dir, 'dyn');
 
+    fun_name = [model.name,'_impl_dae_fun_jac_x_xdot_u_z'];
+    context.add_function_definition(fun_name, {x, xdot, u, z, p}, {f_impl, jac_x, jac_xdot, jac_u, jac_z}, model_dir, 'dyn');
+
     fun_name = [model.name,'_impl_dae_jac_x_xdot_u_z'];
     context.add_function_definition(fun_name, {x, xdot, u, z, p}, {jac_x, jac_xdot, jac_u, jac_z}, model_dir, 'dyn');
 

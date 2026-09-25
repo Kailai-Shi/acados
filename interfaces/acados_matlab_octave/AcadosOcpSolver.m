@@ -864,16 +864,23 @@ classdef AcadosOcpSolver < handle
                 num_steps = steps_all(k);
                 if isempty(cache{ns})
                     [~, ~, c_nodes] = obj.get_butcher_tableau(ns);
+                    basis_z = AcadosOcpSolver.lagrange_basis(c_nodes);
                     if strcmp(integrator_type, 'IRK')
-                        basis = AcadosOcpSolver.lagrange_basis(c_nodes);
+                        basis = basis_z;
                         aux = cell2mat(cellfun(@(p) polyval(polyint(p), theta), basis, 'UniformOutput', false));
                     else
                         basis = AcadosOcpSolver.lagrange_basis([0; c_nodes]);
                         aux = cell2mat(cellfun(@(p) polyval(polyder(p), theta), basis, 'UniformOutput', false));
                     end
-                    cache{ns} = {cell2mat(cellfun(@(p) polyval(p, theta), basis, 'UniformOutput', false)), aux};
+                    val = cell2mat(cellfun(@(p) polyval(p, theta), basis, 'UniformOutput', false));
+                    if strcmp(integrator_type, 'IRK')
+                        val_z = val;
+                    else
+                        val_z = cell2mat(cellfun(@(p) polyval(p, theta), basis_z, 'UniformOutput', false));
+                    end
+                    cache{ns} = {val, aux, val_z};
                 end
-                [val, aux] = cache{ns}{:};
+                [val, aux, val_z] = cache{ns}{:};
 
                 h = time_steps(k) / num_steps;
                 t_stage = sum(time_steps(1:k-1));
@@ -896,10 +903,10 @@ classdef AcadosOcpSolver < handle
                         xdot_p = val * kx;
                         z_p = val * kz;
                     else
-                        V = [xn; reshape(st, nx, ns)'];
+                        V = [xn; reshape(st(1:ns*nx), nx, ns)'];
                         x_p = val * V;
                         xdot_p = (aux * V) / h;
-                        z_p = zeros(nQ, nz);
+                        z_p = val_z * reshape(st(ns*nx+1:end), nz, ns)';
                     end
 
                     for i = 1:nQ
