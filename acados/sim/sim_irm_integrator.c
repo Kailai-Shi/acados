@@ -3,29 +3,7 @@
  *
  * This file is part of acados.
  *
- * The 2-Clause BSD License
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice,
- * this list of conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice,
- * this list of conditions and the following disclaimer in the documentation
- * and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
- * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
- * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
- * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
- * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
- * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
- * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGE.;
+ * Licensed under the 2-Clause BSD License.
  */
 
 
@@ -296,9 +274,7 @@ void sim_irm_opts_initialize_default(void *config_, void *dims_, void *opts_)
 
 void sim_irm_opts_update(void *config_, void *dims, void *opts_)
 {
-    sim_opts *opts = opts_;
-
-    assert(opts->ns <= NS_MAX && "ns > NS_MAX!");
+    assert(((sim_opts *) opts_)->ns <= NS_MAX && "ns > NS_MAX!");
 
     return;
 }
@@ -650,6 +626,7 @@ acados_size_t sim_irm_workspace_calculate_size(void *config_, void *dims_, void 
     /* blasfeo structs */
     size += 8 * sizeof(struct blasfeo_dvec);  // Y, dY, xn, xt, zt, rq, lambda, lambdaY
     size += (2 * num_jac + 2 * num_sys + num_forw + 1) * sizeof(struct blasfeo_dmat);  // Hmat, Jq, dG_dxu, dY_dxu, S_forw, drq_dxu
+    size += 3 * nq * sizeof(struct blasfeo_dmat);  // df_dx, df_dxdot, df_du
 
     /* blasfeo mem */
     size += 2 * blasfeo_memsize_dvec(nY);   // Y, dY
@@ -661,10 +638,12 @@ acados_size_t sim_irm_workspace_calculate_size(void *config_, void *dims_, void 
 
     size += num_jac * blasfeo_memsize_dmat(nY, nY);       // Hmat
     size += num_jac * blasfeo_memsize_dmat(nq * ny, nY);  // Jq
+    size += blasfeo_memsize_dmat(nY, nq * ny);            // Jqt
+    size += blasfeo_memsize_dmat(nY, nY);                 // zero_nY
 
-    size += 2 * blasfeo_memsize_dmat(ny, nx);  // df_dx, df_dxdot
-    size += blasfeo_memsize_dmat(ny, nu);      // df_du
-    size += blasfeo_memsize_dmat(ny, nz);      // df_dz
+    size += 2 * nq * blasfeo_memsize_dmat(ny, nx);  // df_dx, df_dxdot
+    size += nq * blasfeo_memsize_dmat(ny, nu);      // df_du
+    size += blasfeo_memsize_dmat(ny, nz);           // df_dz
 
     size += blasfeo_memsize_dmat(nq * ny, nxu);     // drq_dxu
     size += num_sys * blasfeo_memsize_dmat(nY, nxu);  // dG_dxu
@@ -734,6 +713,9 @@ static void *sim_irm_workspace_cast(void *config_, void *dims_, void *opts_, voi
     assign_and_advance_blasfeo_dmat_structs(num_jac, &ws->Hmat, &c_ptr);
     assign_and_advance_blasfeo_dmat_structs(num_jac, &ws->Jq, &c_ptr);
     assign_and_advance_blasfeo_dmat_structs(1, &ws->drq_dxu, &c_ptr);
+    assign_and_advance_blasfeo_dmat_structs(nq, &ws->df_dx, &c_ptr);
+    assign_and_advance_blasfeo_dmat_structs(nq, &ws->df_dxdot, &c_ptr);
+    assign_and_advance_blasfeo_dmat_structs(nq, &ws->df_du, &c_ptr);
     assign_and_advance_blasfeo_dmat_structs(num_sys, &ws->dG_dxu, &c_ptr);
     assign_and_advance_blasfeo_dmat_structs(num_sys, &ws->dY_dxu, &c_ptr);
     assign_and_advance_blasfeo_dmat_structs(num_forw, &ws->S_forw, &c_ptr);
@@ -751,10 +733,15 @@ static void *sim_irm_workspace_cast(void *config_, void *dims_, void *opts_, voi
         assign_and_advance_blasfeo_dmat_mem(nY, nY, &ws->Hmat[ss], &c_ptr);
         assign_and_advance_blasfeo_dmat_mem(nq * ny, nY, &ws->Jq[ss], &c_ptr);
     }
+    assign_and_advance_blasfeo_dmat_mem(nY, nq * ny, &ws->Jqt, &c_ptr);
+    assign_and_advance_blasfeo_dmat_mem(nY, nY, &ws->zero_nY, &c_ptr);
 
-    assign_and_advance_blasfeo_dmat_mem(ny, nx, &ws->df_dx, &c_ptr);
-    assign_and_advance_blasfeo_dmat_mem(ny, nx, &ws->df_dxdot, &c_ptr);
-    assign_and_advance_blasfeo_dmat_mem(ny, nu, &ws->df_du, &c_ptr);
+    for (int q = 0; q < nq; q++)
+    {
+        assign_and_advance_blasfeo_dmat_mem(ny, nx, &ws->df_dx[q], &c_ptr);
+        assign_and_advance_blasfeo_dmat_mem(ny, nx, &ws->df_dxdot[q], &c_ptr);
+        assign_and_advance_blasfeo_dmat_mem(ny, nu, &ws->df_du[q], &c_ptr);
+    }
     assign_and_advance_blasfeo_dmat_mem(ny, nz, &ws->df_dz, &c_ptr);
 
     assign_and_advance_blasfeo_dmat_mem(nq * ny, nxu, ws->drq_dxu, &c_ptr);
@@ -879,19 +866,19 @@ typedef struct
 
 
 
-/* Evaluate, at the current stage values Y, the stacked residual and Jacobians of the
+/* Evaluate, at the current stage values Y, the stacked residual and Jacobian of the
  * Gauss-Newton stage system,
  *
  *   rq       block q     = sqrt(w_q) * r_q
  *   Jq       row block q = sqrt(w_q) * dr_q/dY
- *   drq_dxu  row block q = sqrt(w_q) * dr_q/d(xn,u) at fixed Y
  *
- * so that H = Jq'Jq, g = Jq'rq and dG_dxu = Jq'drq_dxu need no further weighting. The
- * linear algebra lives in the caller.
+ * so that H = Jq'Jq and g = Jq'rq need no further weighting. The linear algebra lives
+ * in the caller.
  *
- * impl_ode_fun_jac_x_xdot_u_z provides the residual and all four Jacobians in one call.
- * Without jac_update only rq is updated, through impl_ode_fun, and the Jacobians are
- * left as they were.
+ * impl_ode_fun_jac_x_xdot_u_z provides the residual and all four Jacobians in one call;
+ * F_x, F_xdot and F_u stay in node q's df_dx[q], df_dxdot[q], df_du[q] for
+ * sim_irm_fill_drq_dxu. Without jac_update only rq is updated, through impl_ode_fun,
+ * and the Jacobians are left as they were.
  */
 static void sim_irm_assemble(sim_irm_ctx *c, int jac_update)
 {
@@ -901,7 +888,6 @@ static void sim_irm_assemble(sim_irm_ctx *c, int jac_update)
     irm_model *model = c->model;
 
     int nx = dims->nx;
-    int nu = dims->nu;
     int nz = dims->nz;
     int ns = c->opts->ns;
     int nq = mem->nq;
@@ -945,6 +931,9 @@ static void sim_irm_assemble(sim_irm_ctx *c, int jac_update)
         }
         c->t_current = c->t_step_start + mem->q_node[q] * step;
         c->rq_out.xi = q * ny;
+        c->funjac_out[1] = &ws->df_dx[q];
+        c->funjac_out[2] = &ws->df_dxdot[q];
+        c->funjac_out[3] = &ws->df_du[q];
 
         acados_tic(&timer_ad);
         if (jac_update)
@@ -964,21 +953,51 @@ static void sim_irm_assemble(sim_irm_ctx *c, int jac_update)
          * Z block j: Ez_qj * F_z. */
         for (int j = 1; j < nn; j++)
         {
-            blasfeo_dgecpsc(ny, nx, wq * Eq[j], &ws->df_dx, 0, 0, Jq, q * ny, (j - 1) * nx);
-            blasfeo_dgead(ny, nx, wq * Dq[j] / step, &ws->df_dxdot, 0, 0, Jq, q * ny, (j - 1) * nx);
+            blasfeo_dgecpsc(ny, nx, wq * Eq[j], &ws->df_dx[q], 0, 0, Jq, q * ny, (j - 1) * nx);
+            blasfeo_dgead(ny, nx, wq * Dq[j] / step, &ws->df_dxdot[q], 0, 0, Jq, q * ny, (j - 1) * nx);
         }
         if (nz > 0)
         {
             for (int j = 1; j < nn; j++)
                 blasfeo_dgecpsc(ny, nz, wq * Ez[j - 1], &ws->df_dz, 0, 0, Jq, q * ny, nX + (j - 1) * nz);
         }
-
-        /* dr_q/dxn = E_q0 * F_x + (Dq_q0 / h) * F_xdot: off the state nodes L_0(tau_q) != 0,
-         * so the entry state reaches r_q through the value as well as the derivative. */
-        blasfeo_dgecpsc(ny, nx, wq * Eq[0], &ws->df_dx, 0, 0, ws->drq_dxu, q * ny, 0);
-        blasfeo_dgead(ny, nx, wq * Dq[0] / step, &ws->df_dxdot, 0, 0, ws->drq_dxu, q * ny, 0);
-        blasfeo_dgecpsc(ny, nu, wq, &ws->df_du, 0, 0, ws->drq_dxu, q * ny, nx);
     }  // end q
+
+    return;
+}
+
+
+
+/* drq_dxu row block q = sqrt(w_q) * dr_q/d(xn,u) at fixed Y, from the per-node Jacobians
+ * of the last assembly with jac_update.
+ *
+ * dr_q/dxn = E_q0 * F_x + (Dq_q0 / h) * F_xdot: off the state nodes L_0(tau_q) != 0,
+ * so the entry state reaches r_q through the value as well as the derivative.
+ */
+static void sim_irm_fill_drq_dxu(sim_irm_ctx *c)
+{
+    sim_irm_dims *dims = c->dims;
+    sim_irm_memory *mem = c->mem;
+    sim_irm_workspace *ws = c->ws;
+
+    int nx = dims->nx;
+    int nu = dims->nu;
+    int ny = nx + dims->nz;
+    int nq = mem->nq;
+    int nn = c->opts->ns + 1;
+
+    double step = c->step;
+
+    for (int q = 0; q < nq; q++)
+    {
+        const double *Eq = mem->Eq + q * nn;
+        const double *Dq = mem->Dq + q * nn;
+        double wq = sqrt(mem->q_weight[q]);
+
+        blasfeo_dgecpsc(ny, nx, wq * Eq[0], &ws->df_dx[q], 0, 0, ws->drq_dxu, q * ny, 0);
+        blasfeo_dgead(ny, nx, wq * Dq[0] / step, &ws->df_dxdot[q], 0, 0, ws->drq_dxu, q * ny, 0);
+        blasfeo_dgecpsc(ny, nu, wq, &ws->df_du[q], 0, 0, ws->drq_dxu, q * ny, nx);
+    }
 
     return;
 }
@@ -1236,15 +1255,12 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
     c->fun_type_out[0] = BLASFEO_DVEC_ARGS;
     c->fun_out[0] = &c->rq_out;
 
-    // impl_ode_fun_jac_x_xdot_u_z
+    // impl_ode_fun_jac_x_xdot_u_z; outputs 1..3 are re-pointed per node to df_dx[q], df_dxdot[q], df_du[q]
     c->funjac_type_out[0] = BLASFEO_DVEC_ARGS;
     c->funjac_out[0] = &c->rq_out;
     c->funjac_type_out[1] = BLASFEO_DMAT;
-    c->funjac_out[1] = &ws->df_dx;
     c->funjac_type_out[2] = BLASFEO_DMAT;
-    c->funjac_out[2] = &ws->df_dxdot;
     c->funjac_type_out[3] = BLASFEO_DMAT;
-    c->funjac_out[3] = &ws->df_du;
     c->funjac_type_out[4] = BLASFEO_DMAT;
     c->funjac_out[4] = &ws->df_dz;
 
@@ -1272,6 +1288,8 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
 
     // xtdot doubles as the warm-start derivative estimate between steps
     blasfeo_pack_dvec(nx, mem->xdot, 1, &ws->xtdot, 0);
+
+    blasfeo_dgese(nY, nY, 0.0, &ws->zero_nY, 0, 0);
 
     /* ---- integration ---- */
     for (int ss = 0; ss < num_steps; ss++)
@@ -1318,18 +1336,18 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
             acados_tic(&timer_la);
             if (jac_update)
             {
-                blasfeo_dsyrk_ut(nY, nq * ny, 1.0, Jq_ss, 0, 0, Jq_ss, 0, 0,
-                                 0.0, Hmat_ss, 0, 0, Hmat_ss, 0, 0);
-                // only the upper triangle was assembled, mirror it before dpotrf_l
-                blasfeo_dtrtr_u(nY, Hmat_ss, 0, 0, Hmat_ss, 0, 0);
-                blasfeo_dpotrf_l(nY, Hmat_ss, 0, 0, Hmat_ss, 0, 0);
+                blasfeo_dgetr(nq * ny, nY, Jq_ss, 0, 0, &ws->Jqt, 0, 0);
+                blasfeo_dsyrk_dpotrf_ln(nY, nq * ny, &ws->Jqt, 0, 0, &ws->Jqt, 0, 0,
+                                        &ws->zero_nY, 0, 0, Hmat_ss, 0, 0);
             }
-            blasfeo_dgemv_t(nq * ny, nY, 1.0, Jq_ss, 0, 0, ws->rq, 0, 0.0, ws->dY, 0, ws->dY, 0);
+            blasfeo_dgemv_n(nY, nq * ny, 1.0, &ws->Jqt, 0, 0, ws->rq, 0, 0.0, ws->dY, 0, ws->dY, 0);
             blasfeo_dtrsv_lnn(nY, Hmat_ss, 0, 0, ws->dY, 0, ws->dY, 0);
             blasfeo_dtrsv_ltn(nY, Hmat_ss, 0, 0, ws->dY, 0, ws->dY, 0);
             timing_la += acados_toc(&timer_la);
 
-            // tested before applied: a tolerance exit leaves Y at the assembly point
+            blasfeo_daxpy(nY, -1.0, ws->dY, 0, ws->Y, 0, ws->Y, 0);
+
+            // a tolerance exit keeps Jq and the factor from before this step for the sensitivity
             if (opts->newton_tol > 0)
             {
                 double nrm;
@@ -1340,8 +1358,6 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
                     break;
                 }
             }
-
-            blasfeo_daxpy(nY, -1.0, ws->dY, 0, ws->Y, 0, ws->Y, 0);
         }
 
         if (with_adj)
@@ -1354,20 +1370,21 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
          * G_Y = H (already factorised), G_xu = Jq'drq_dxu */
         if (opts->sens_forw)
         {
-            // an iteration-count exit left the assembly one applied step behind Y: redo at Y
+            // an iteration-count exit left the assembly a full step behind Y: redo at Y
             if (!tol_exit && !opts->jac_reuse)
             {
                 sim_irm_assemble(c, 1);
                 acados_tic(&timer_la);
-                blasfeo_dsyrk_ut(nY, nq * ny, 1.0, Jq_ss, 0, 0, Jq_ss, 0, 0,
-                                 0.0, Hmat_ss, 0, 0, Hmat_ss, 0, 0);
-                blasfeo_dtrtr_u(nY, Hmat_ss, 0, 0, Hmat_ss, 0, 0);
-                blasfeo_dpotrf_l(nY, Hmat_ss, 0, 0, Hmat_ss, 0, 0);
+                blasfeo_dgetr(nq * ny, nY, Jq_ss, 0, 0, &ws->Jqt, 0, 0);
+                blasfeo_dsyrk_dpotrf_ln(nY, nq * ny, &ws->Jqt, 0, 0, &ws->Jqt, 0, 0,
+                                        &ws->zero_nY, 0, 0, Hmat_ss, 0, 0);
                 timing_la += acados_toc(&timer_la);
             }
 
+            sim_irm_fill_drq_dxu(c);
+
             acados_tic(&timer_la);
-            blasfeo_dgemm_tn(nY, nxu, nq * ny, 1.0, Jq_ss, 0, 0, ws->drq_dxu, 0, 0,
+            blasfeo_dgemm_nn(nY, nxu, nq * ny, 1.0, &ws->Jqt, 0, 0, ws->drq_dxu, 0, 0,
                              0.0, dG_dxu_ss, 0, 0, dG_dxu_ss, 0, 0);
             timing_la += acados_toc(&timer_la);
 
@@ -1385,7 +1402,8 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
 
             acados_tic(&timer_la);
             blasfeo_dtrsm_llnn(nY, nxu, 1.0, Hmat_ss, 0, 0, dY_dxu_ss, 0, 0, dY_dxu_ss, 0, 0);
-            blasfeo_dtrsm_lltn(nY, nxu, 1.0, Hmat_ss, 0, 0, dY_dxu_ss, 0, 0, dY_dxu_ss, 0, 0);
+            blasfeo_dtrtr_l(nY, Hmat_ss, 0, 0, Hmat_ss, 0, 0);
+            blasfeo_dtrsm_lunn(nY, nxu, 1.0, Hmat_ss, 0, 0, dY_dxu_ss, 0, 0, dY_dxu_ss, 0, 0);
             timing_la += acados_toc(&timer_la);
 
             // dY_dxu holds -dY/d(x0,u): the rhs went in as G_xi, not -G_xi
@@ -1432,8 +1450,9 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
         blasfeo_dveccp(nx, ws->Y, (ns - 1) * nx, ws->xn, 0);
     }
 
-    // store the endpoint derivative as the guess for the next call
+    // store the endpoint derivative and the last algebraic nodal value as the guesses for the next call
     blasfeo_unpack_dvec(nx, &ws->xtdot, 0, mem->xdot, 1);
+    blasfeo_unpack_dvec(nz, ws->Y, nX + (ns - 1) * nz, mem->z, 1);
 
     blasfeo_unpack_dvec(nx, ws->xn, 0, out->xn, 1);
     if (opts->sens_forw)

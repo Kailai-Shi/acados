@@ -3,74 +3,9 @@
  *
  * This file is part of acados.
  *
- * The 2-Clause BSD License
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice,
- * this list of conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice,
- * this list of conditions and the following disclaimer in the documentation
- * and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
- * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
- * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
- * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
- * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
- * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
- * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGE.;
+ * Licensed under the 2-Clause BSD License.
  */
 
-
-/*
- * IRM -- integrated residual minimisation integrator.
- *
- * One step on [0, h] represents the differential state by a degree-ns polynomial
- * through the ns+1 state nodes {0} u {Gauss-Radau IIA nodes}, whose last node is 1,
- * so that x_next is a nodal value and no endpoint extrapolation is needed. The
- * algebraic state takes no pinned value at node 0 -- F carries xdot but no zdot, so
- * nothing requires z to be continuous -- and is a degree-(ns-1) polynomial through
- * the ns remaining nodes. The unknowns of one step are therefore
- *
- *     Y = ( X_1..X_ns , Z_1..Z_ns )  in R^(ns*(nx+nz)) ,   field-major,
- *
- * determined by minimising the quadrature approximation of the integrated squared
- * implicit-DAE residual,
- *
- *     R(Y; xi) = 1/2 sum_q w_q || F( xdot(tau_q), x(tau_q), z(tau_q), u ) ||^2 ,
- *
- * over nq > ns Gauss-Legendre nodes tau_q. Because the residual is over-sampled,
- * r* != 0 at the minimiser, so Y* satisfies neither r = 0 nor collocation.
- *
- * The stage solve above fixes x_next. The sensitivities linearise the stationarity
- * condition with its test space frozen at the returned point,
- *
- *     G(Y; xn, u) = Jq*' rq(Y; xn, u) = 0 ,     Jq* = Jq(Y*) held constant,
- *
- * whose Y-Jacobian at Y* is H = Jq'Jq -- the Gauss-Newton matrix the stage solve has
- * already assembled and factorised. The sensitivity therefore reuses the solve's own
- * Cholesky factor and stacked Jacobian instead of revisiting the model; the only new
- * object is drq_dxu = d(rq)/d(xn,u) at fixed Y, filled beside Jq during assembly. A frozen
- * test space keeps G linear in F, so S_hess needs only impl_ode_hess, called once per
- * quadrature node. It is an approximation, since the true test space moves with Y,
- * but it costs no second derivatives anywhere.
- *
- * The reuse requires Y, Jq and the factor to sit at the same point. The Newton loop
- * tests each step before applying it, so an exit on newton_tol leaves them consistent
- * as they stand; an exit on the iteration count does not, and the forward pass then
- * re-assembles and re-factors once at the returned Y. jac_reuse instead freezes
- * everything at its single assembly point, sensitivities included.
- *
- * Rows of the stacked system are indexed by quadrature node, nq blocks of height
- * nx+nz, each scaled by sqrt(w_q); unknowns are indexed field-major.
- */
 
 #ifndef ACADOS_SIM_SIM_IRM_INTEGRATOR_H_
 #define ACADOS_SIM_SIM_IRM_INTEGRATOR_H_
@@ -162,13 +97,15 @@ typedef struct
     struct blasfeo_dvec *lambdaY;  // (nY) adjoint mu of the frozen tangent system, H mu = -S' lambda_x
 
     /* the Gauss-Newton stage system; arrays over sub-steps when the backward sweep needs them */
-    struct blasfeo_dmat *Hmat;   // (nY, nY)      J'WJ, overwritten by its Cholesky factor
-    struct blasfeo_dmat *Jq;     // (nq*(nx+nz), nY)  stacked dr_q/dY, row block q scaled by sqrt(w_q)
+    struct blasfeo_dmat *Hmat;    // (nY, nY)      J'WJ, overwritten by its Cholesky factor
+    struct blasfeo_dmat *Jq;      // (nq*(nx+nz), nY)  stacked dr_q/dY, row block q scaled by sqrt(w_q)
+    struct blasfeo_dmat Jqt;      // (nY, nq*(nx+nz))  Jq' of the current sub-step
+    struct blasfeo_dmat zero_nY;  // (nY, nY)  zeros, the C operand of dsyrk_dpotrf_ln
 
-    struct blasfeo_dmat df_dx;     // (nx+nz, nx)
-    struct blasfeo_dmat df_dxdot;  // (nx+nz, nx)
-    struct blasfeo_dmat df_du;     // (nx+nz, nu)
-    struct blasfeo_dmat df_dz;     // (nx+nz, nz)
+    struct blasfeo_dmat *df_dx;     // nq x (nx+nz, nx)  one per quadrature node
+    struct blasfeo_dmat *df_dxdot;  // nq x (nx+nz, nx)
+    struct blasfeo_dmat *df_du;     // nq x (nx+nz, nu)
+    struct blasfeo_dmat df_dz;      // (nx+nz, nz)
 
     struct blasfeo_dmat *drq_dxu;  // (nq*(nx+nz), nx+nu)  d(rq)/d(xn,u) at fixed Y, row block q scaled by sqrt(w_q)
     struct blasfeo_dmat *dG_dxu;   // (nY, nx+nu)  Jq' drq_dxu, w.r.t. this sub-step's own entry
