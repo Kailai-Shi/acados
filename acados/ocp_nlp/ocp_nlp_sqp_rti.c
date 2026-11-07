@@ -339,12 +339,7 @@ static void ocp_nlp_sqp_rti_cast_workspace(
 // utility functions
 static void reset_stats_and_sub_timers(ocp_nlp_sqp_rti_memory *mem)
 {
-    mem->nlp_mem->nlp_timings->time_lin = 0.0;
-    mem->nlp_mem->nlp_timings->time_reg = 0.0;
-    mem->nlp_mem->nlp_timings->time_qp_sol = 0.0;
-    mem->nlp_mem->nlp_timings->time_qp_solver_call = 0.0;
-    mem->nlp_mem->nlp_timings->time_qp_xcond = 0.0;
-    mem->nlp_mem->nlp_timings->time_glob = 0.0;
+    ocp_nlp_timings_reset(mem->nlp_mem->nlp_timings);
     mem->nlp_mem->iter = 0;
 }
 
