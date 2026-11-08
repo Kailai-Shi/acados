@@ -96,10 +96,19 @@ typedef struct
 
 
 
+typedef enum
+{
+    CHOLESKY,
+    LQ,
+} sim_factorization_method;
+
+
+
 typedef struct
 {
     int ns;  // number of integration stages
     int num_quads;  // number of quadrature nodes, only used by IRM
+    sim_factorization_method factorization_method;  // stage system solve, only used by IRM
 
     int num_steps;
     int num_forw_sens;

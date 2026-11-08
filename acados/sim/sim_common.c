@@ -451,6 +451,11 @@ void sim_opts_set_(sim_opts *opts, const char *field, void *value)
         int *num_quads = (int *) value;
         opts->num_quads = *num_quads;
     }
+    else if (!strcmp(field, "factorization_method"))
+    {
+        sim_factorization_method *factorization_method = (sim_factorization_method *) value;
+        opts->factorization_method = *factorization_method;
+    }
     else if (!strcmp(field, "newton_iter"))
     {
         int *newton_iter = (int *) value;

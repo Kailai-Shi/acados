@@ -112,6 +112,9 @@ classdef AcadosSim < handle
                     error(['num_quads (', num2str(opts.num_quads), ') must be > num_stages (', ...
                         num2str(opts.num_stages), ') for integrator_type = IRM.']);
                 end
+                if ~any(strcmp(opts.factorization_method, {'CHOLESKY', 'LQ'}))
+                    error('factorization_method must be CHOLESKY or LQ.');
+                end
             end
 
             if length(opts.num_stages) ~= 1

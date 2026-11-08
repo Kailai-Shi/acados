@@ -349,6 +349,8 @@ int {{ name }}_acados_sim_create({{ name }}_sim_solver_capsule * capsule)
 {%- if solver_options.integrator_type == "IRM" %}
     tmp_int = {{ solver_options.sim_method_num_quads }};
     sim_opts_set({{ name }}_sim_config, {{ name }}_sim_opts, "num_quads", &tmp_int);
+    sim_factorization_method factorization_method = {{ solver_options.sim_method_factorization_method }};
+    sim_opts_set({{ name }}_sim_config, {{ name }}_sim_opts, "factorization_method", &factorization_method);
 {%- endif %}
 
     // options that are not available to AcadosOcpSolver
@@ -376,6 +378,8 @@ int {{ name }}_acados_sim_create({{ name }}_sim_solver_capsule * capsule)
 {%- if solver_options.integrator_type == "IRM" %}
     tmp_int = {{ solver_options.sim_method_num_quads }};
     sim_opts_set({{ name }}_sim_config, {{ name }}_sim_opts, "num_quads", &tmp_int);
+    sim_factorization_method factorization_method = {{ solver_options.sim_method_factorization_method }};
+    sim_opts_set({{ name }}_sim_config, {{ name }}_sim_opts, "factorization_method", &factorization_method);
 {%- endif %}
 {% endif %}
 

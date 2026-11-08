@@ -13,6 +13,7 @@ from .utils import check_if_nparray_and_flatten, use_int_or_cast_to_1d_nparray
 
 INTEGRATOR_TYPES = ('ERK', 'ERK_WITH_COST', 'IRK', 'GNSF', 'DISCRETE', 'LIFTED_IRK', 'IRM')
 COLLOCATION_TYPES = ('GAUSS_RADAU_IIA', 'GAUSS_LEGENDRE', 'EXPLICIT_RUNGE_KUTTA')
+FACTORIZATION_METHODS = ('CHOLESKY', 'LQ')
 COST_DISCRETIZATION_TYPES = ('EULER', 'INTEGRATOR')
 
 class AcadosOcpOptions:
@@ -39,6 +40,7 @@ class AcadosOcpOptions:
         self.__collocation_type = 'GAUSS_LEGENDRE'
         self.__sim_method_num_stages = 4
         self.__sim_method_num_quads = 5
+        self.__sim_method_factorization_method = 'CHOLESKY'
         self.__sim_method_num_steps = 1
         self.__sim_method_newton_iter = 3
         self.__sim_method_newton_tol = 0.0
@@ -856,6 +858,29 @@ class AcadosOcpOptions:
             self.__sim_method_num_quads = sim_method_num_quads
         else:
             raise ValueError('Invalid sim_method_num_quads value. sim_method_num_quads must be a positive integer.')
+
+    @property
+    def sim_method_factorization_method(self):
+        """
+        Factorization of the Gauss-Newton stage system.
+
+        'CHOLESKY' factorizes Jq'Jq, which squares the condition number of the stage Jacobian Jq.
+        'LQ' factorizes Jq' = L Q instead and does not square it, at a higher cost.
+        Only used by integrator_type == 'IRM'.
+        Unlike sim_method_num_stages this cannot vary per shooting interval.
+
+        Type: str in ('CHOLESKY', 'LQ')
+        Default: 'CHOLESKY'
+        """
+        return self.__sim_method_factorization_method
+
+    @sim_method_factorization_method.setter
+    def sim_method_factorization_method(self, sim_method_factorization_method):
+        if sim_method_factorization_method in FACTORIZATION_METHODS:
+            self.__sim_method_factorization_method = sim_method_factorization_method
+        else:
+            raise ValueError('Invalid sim_method_factorization_method value. Possible values are:\n\n' \
+                    + ',\n'.join(FACTORIZATION_METHODS) + '.\n\nYou have: ' + str(sim_method_factorization_method) + '.\n\n')
 
     @property
     def sim_method_num_steps(self):

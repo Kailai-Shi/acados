@@ -1026,6 +1026,9 @@ classdef AcadosOcp < handle
                     error(['sim_method_num_quads (', num2str(opts.sim_method_num_quads), ') must be > ', ...
                         'sim_method_num_stages (', num2str(max(opts.sim_method_num_stages)), ') for integrator_type = IRM.']);
                 end
+                if ~any(strcmp(opts.sim_method_factorization_method, {'CHOLESKY', 'LQ'}))
+                    error('sim_method_factorization_method must be CHOLESKY or LQ.');
+                end
             end
 
             % integrator: num_stages

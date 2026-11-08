@@ -2635,6 +2635,10 @@ static void {{ name }}_acados_create_set_opts({{ name }}_solver_capsule* capsule
     int num_quads_val = {{ solver_options.sim_method_num_quads }};
     for (int i = 0; i < N; i++)
         ocp_nlp_solver_opts_set_at_stage(nlp_config, nlp_opts, i, "dynamics_num_quads", &num_quads_val);
+
+    sim_factorization_method factorization_method_val = {{ solver_options.sim_method_factorization_method }};
+    for (int i = 0; i < N; i++)
+        ocp_nlp_solver_opts_set_at_stage(nlp_config, nlp_opts, i, "dynamics_factorization_method", &factorization_method_val);
 {%- endif %}
 
     // set up sim_method_jac_reuse

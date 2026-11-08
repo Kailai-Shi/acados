@@ -31,6 +31,7 @@ classdef AcadosOcpOptions < handle
         sim_method_num_steps   %  number of steps in integrator
         sim_method_num_stages  %  size of butcher tableau
         sim_method_num_quads   %  number of quadrature nodes, only used by IRM
+        sim_method_factorization_method  %  'CHOLESKY' or 'LQ', only used by IRM
         sim_method_newton_iter
         sim_method_newton_tol
         sim_method_jac_reuse
@@ -163,6 +164,7 @@ classdef AcadosOcpOptions < handle
             obj.collocation_type = 'GAUSS_LEGENDRE';
             obj.sim_method_num_stages = 4;
             obj.sim_method_num_quads = 5;
+            obj.sim_method_factorization_method = 'CHOLESKY';
             obj.sim_method_num_steps = 1;
             obj.sim_method_newton_iter = 3;
             obj.sim_method_newton_tol = 0.0;

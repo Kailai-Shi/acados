@@ -66,6 +66,8 @@ typedef struct
     double *xdot;  // nx - guess for the state derivative, seeds the stage values
     double *z;     // nz - guess for the algebraic state, seeds the stage values
 
+    sim_factorization_method factorization_method;  // the workspace layout depends on it (staleness check)
+
     /* stage export for post-solve evaluation: the converged nodal values on each
      * sub-step, in the field-major layout of Y */
     int export_stages;
@@ -87,20 +89,23 @@ typedef struct
 typedef struct
 {
     struct blasfeo_dvec *Y;      // (nY) stage unknowns (X_1..X_ns, Z_1..Z_ns), nY = ns*(nx+nz)
-    struct blasfeo_dvec *dY;     // (nY) gradient, then Newton step
+    struct blasfeo_dvec *dY;     // (nY) Gauss-Newton step
     struct blasfeo_dvec *xn;     // (nx) state at the start of the current step
     struct blasfeo_dvec *xt;     // (nx) interpolated state at a quadrature or state node
     struct blasfeo_dvec xtdot;   // (nx) interpolated derivative at a quadrature or state node
     struct blasfeo_dvec *zt;     // (nz) interpolated algebraic state at the same node
     struct blasfeo_dvec *rq;     // (nq*(nx+nz)) stacked residuals, block q scaled by sqrt(w_q)
     struct blasfeo_dvec *lambda;   // (nx+nu) adjoint state, seeded from S_adj
-    struct blasfeo_dvec *lambdaY;  // (nY) adjoint mu of the frozen tangent system, H mu = -S' lambda_x
+    struct blasfeo_dvec *lambdaY;  // (nY) w = L' mu, with H mu = -S' lambda_x
 
-    /* the Gauss-Newton stage system; arrays over sub-steps when the backward sweep needs them */
-    struct blasfeo_dmat *Hmat;    // (nY, nY)      J'WJ, overwritten by its Cholesky factor
+    /* the Gauss-Newton stage system; arrays over sub-steps when the backward sweep runs */
+    struct blasfeo_dmat *Hmat;    // (nY, nY)      Cholesky factor of Jq'Jq, or L of Jq' = L Q (LQ)
     struct blasfeo_dmat *Jq;      // (nq*(nx+nz), nY)  stacked dr_q/dY, row block q scaled by sqrt(w_q)
-    struct blasfeo_dmat Jqt;      // (nY, nq*(nx+nz))  Jq' of the current sub-step
-    struct blasfeo_dmat zero_nY;  // (nY, nY)  zeros, the C operand of dsyrk_dpotrf_ln
+    struct blasfeo_dmat Jqt;      // (nY, nq*(nx+nz))  Jq' of the current sub-step (CHOLESKY)
+    struct blasfeo_dmat zero_nY;  // (nY, nY)  zeros, the C operand of dsyrk_dpotrf_ln (CHOLESKY)
+    struct blasfeo_dmat Jqt_rq;   // (nY+nx+nu, nq*(nx+nz))  [Jq'; rq'] or [Jq'; drq_dxu'] of the current sub-step, overwritten by dgelqf (LQ)
+    struct blasfeo_dmat *Qmat;    // (nY, nq*(nx+nz))  Q of Jq' = L Q, per sub-step only for sens_hess; not formed when nothing reads it (LQ)
+    void *lq_work;                // dgelqf and dorglq workspace (LQ)
 
     struct blasfeo_dmat *df_dx;     // nq x (nx+nz, nx)  one per quadrature node
     struct blasfeo_dmat *df_dxdot;  // nq x (nx+nz, nx)
@@ -108,8 +113,10 @@ typedef struct
     struct blasfeo_dmat df_dz;      // (nx+nz, nz)
 
     struct blasfeo_dmat *drq_dxu;  // (nq*(nx+nz), nx+nu)  d(rq)/d(xn,u) at fixed Y, row block q scaled by sqrt(w_q)
-    struct blasfeo_dmat *dG_dxu;   // (nY, nx+nu)  Jq' drq_dxu, w.r.t. this sub-step's own entry
-    struct blasfeo_dmat *dY_dxu;   // (nY, nx+nu)  holds -dY/d(x0,u) after the solve
+    struct blasfeo_dmat *dG_dxu;   // (nY, nx+nu)  L^-1 Jq' drq_dxu, which LQ gets as Q drq_dxu, w.r.t. this sub-step's own entry
+    struct blasfeo_dmat *dY_dxu;   // (nY, nx+nu)  holds -dY/d(x0,u) after the solve, with sens_hess
+    struct blasfeo_dmat dYend_dxu; // (nx+ns*nz, nx+nu)  the X_ns and Z rows of dY_dxu, solved alone without sens_hess
+    struct blasfeo_dmat Hmat_end;  // (nx+ns*nz, nx+ns*nz)  L' on those rows, in the upper triangle
     struct blasfeo_dmat *S_forw;   // (nx, nx+nu)  one per sub-step boundary, num_steps+1
 
     /* the sub-step context the backward sweep has to restore */

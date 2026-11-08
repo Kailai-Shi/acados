@@ -14,6 +14,7 @@ classdef AcadosSimOptions < handle
         Tsim
         num_stages
         num_quads
+        factorization_method
         num_steps
         newton_iter
         newton_tol
@@ -37,6 +38,7 @@ classdef AcadosSimOptions < handle
             obj.Tsim = [];
             obj.num_stages = 4;
             obj.num_quads = 5;
+            obj.factorization_method = 'CHOLESKY';
             obj.num_steps = 1;
             obj.newton_iter = 3;
             obj.newton_tol = 0.;
@@ -71,7 +73,8 @@ classdef AcadosSimOptions < handle
             for fi = 1:numel(publicProperties)
                 property_name = publicProperties{fi};
                 if strcmp(property_name, 'num_stages') || strcmp(property_name, 'num_steps') || strcmp(property_name, 'newton_iter') || ...
-                     strcmp(property_name, 'jac_reuse') || strcmp(property_name, 'newton_tol') || strcmp(property_name, 'num_quads')
+                     strcmp(property_name, 'jac_reuse') || strcmp(property_name, 'newton_tol') || strcmp(property_name, 'num_quads') || ...
+                     strcmp(property_name, 'factorization_method')
                     out_name = strcat('sim_method_', property_name);
                     s.(out_name) = self.(property_name);
                 else

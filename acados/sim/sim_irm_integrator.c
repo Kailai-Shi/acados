@@ -258,6 +258,7 @@ void sim_irm_opts_initialize_default(void *config_, void *dims_, void *opts_)
     opts->exact_z_output = false;
     opts->ns = 3;
     opts->num_quads = 4;
+    opts->factorization_method = CHOLESKY;
     opts->collocation_type = GAUSS_RADAU_IIA;
     opts->newton_tol = 1e-8;
     opts->cost_computation = false;
@@ -454,6 +455,7 @@ void *sim_irm_memory_assign(void *config, void *dims_, void *opts_, void *raw_me
     align_char_to(8, &c_ptr);
 
     mem->nq = nq;
+    mem->factorization_method = opts->factorization_method;
     mem->ns_grid = -1;
 
     assign_and_advance_double(nz, &mem->z, &c_ptr);
@@ -597,6 +599,17 @@ void sim_irm_memory_get(void *config_, void *dims_, void *mem_, const char *fiel
  * workspace
  ************************************************/
 
+static int sim_irm_lq_work_size(int nY, int nxu, int nqy)
+{
+    int size = blasfeo_dgelqf_worksize(nY + 1, nqy);
+    int tmp = blasfeo_dgelqf_worksize(nY + nxu, nqy);
+    size = tmp > size ? tmp : size;
+    tmp = blasfeo_dorglq_worksize(nY, nqy, nY);
+    return tmp > size ? tmp : size;
+}
+
+
+
 acados_size_t sim_irm_workspace_calculate_size(void *config_, void *dims_, void *opts_)
 {
     sim_irm_dims *dims = (sim_irm_dims *) dims_;
@@ -612,20 +625,26 @@ acados_size_t sim_irm_workspace_calculate_size(void *config_, void *dims_, void 
     int nY = ns * ny;
     int nxu = nx + nu;
     int nh = 2 * nx + nz + nu;
+    int nend = nx + ns * nz;
 
     int with_adj = (opts->sens_adj || opts->sens_hess);
     int num_steps = opts->num_steps;
+    int lq = (opts->factorization_method == LQ);
 
-    /* the stage system and its solves are kept per sub-step only when the sweep needs them */
+    /* the stage system and its solves are kept per sub-step when the backward sweep runs */
     int num_jac = (with_adj && !opts->jac_reuse) ? num_steps : 1;
     int num_sys = with_adj ? num_steps : 1;
     int num_forw = with_adj ? num_steps + 1 : 1;
+    // LQ: only the Hessian spread reads Q after its sub-step
+    int num_q = (opts->sens_hess && !opts->jac_reuse) ? num_steps : 1;
 
     acados_size_t size = sizeof(sim_irm_workspace);
 
     /* blasfeo structs */
     size += 8 * sizeof(struct blasfeo_dvec);  // Y, dY, xn, xt, zt, rq, lambda, lambdaY
     size += (2 * num_jac + 2 * num_sys + num_forw + 1) * sizeof(struct blasfeo_dmat);  // Hmat, Jq, dG_dxu, dY_dxu, S_forw, drq_dxu
+    if (lq)
+        size += num_q * sizeof(struct blasfeo_dmat);  // Qmat
     size += 3 * nq * sizeof(struct blasfeo_dmat);  // df_dx, df_dxdot, df_du
 
     /* blasfeo mem */
@@ -638,16 +657,27 @@ acados_size_t sim_irm_workspace_calculate_size(void *config_, void *dims_, void 
 
     size += num_jac * blasfeo_memsize_dmat(nY, nY);       // Hmat
     size += num_jac * blasfeo_memsize_dmat(nq * ny, nY);  // Jq
-    size += blasfeo_memsize_dmat(nY, nq * ny);            // Jqt
-    size += blasfeo_memsize_dmat(nY, nY);                 // zero_nY
+    if (lq)
+    {
+        size += blasfeo_memsize_dmat(nY + nxu, nq * ny);       // Jqt_rq
+        size += num_q * blasfeo_memsize_dmat(nY, nq * ny);     // Qmat
+        size += sim_irm_lq_work_size(nY, nxu, nq * ny) + 64;   // lq_work, aligned
+    }
+    else
+    {
+        size += blasfeo_memsize_dmat(nY, nq * ny);  // Jqt
+        size += blasfeo_memsize_dmat(nY, nY);       // zero_nY
+    }
 
     size += 2 * nq * blasfeo_memsize_dmat(ny, nx);  // df_dx, df_dxdot
     size += nq * blasfeo_memsize_dmat(ny, nu);      // df_du
     size += blasfeo_memsize_dmat(ny, nz);           // df_dz
 
-    size += blasfeo_memsize_dmat(nq * ny, nxu);     // drq_dxu
-    size += num_sys * blasfeo_memsize_dmat(nY, nxu);  // dG_dxu
-    size += num_sys * blasfeo_memsize_dmat(nY, nxu);  // dY_dxu
+    size += blasfeo_memsize_dmat(nq * ny, nxu);        // drq_dxu
+    size += num_sys * blasfeo_memsize_dmat(nY, nxu);   // dG_dxu
+    size += num_sys * blasfeo_memsize_dmat(nY, nxu);   // dY_dxu
+    size += blasfeo_memsize_dmat(nend, nxu);           // dYend_dxu
+    size += blasfeo_memsize_dmat(nend, nend);          // Hmat_end
     size += num_forw * blasfeo_memsize_dmat(nx, nxu);  // S_forw
 
     if (with_adj)
@@ -686,13 +716,16 @@ static void *sim_irm_workspace_cast(void *config_, void *dims_, void *opts_, voi
     int nY = ns * ny;
     int nxu = nx + nu;
     int nh = 2 * nx + nz + nu;
+    int nend = nx + ns * nz;
 
     int with_adj = (opts->sens_adj || opts->sens_hess);
     int num_steps = opts->num_steps;
+    int lq = (opts->factorization_method == LQ);
 
     int num_jac = (with_adj && !opts->jac_reuse) ? num_steps : 1;
     int num_sys = with_adj ? num_steps : 1;
     int num_forw = with_adj ? num_steps + 1 : 1;
+    int num_q = (opts->sens_hess && !opts->jac_reuse) ? num_steps : 1;
 
     char *c_ptr = (char *) raw_memory;
 
@@ -719,6 +752,9 @@ static void *sim_irm_workspace_cast(void *config_, void *dims_, void *opts_, voi
     assign_and_advance_blasfeo_dmat_structs(num_sys, &ws->dG_dxu, &c_ptr);
     assign_and_advance_blasfeo_dmat_structs(num_sys, &ws->dY_dxu, &c_ptr);
     assign_and_advance_blasfeo_dmat_structs(num_forw, &ws->S_forw, &c_ptr);
+    ws->Qmat = NULL;
+    if (lq)
+        assign_and_advance_blasfeo_dmat_structs(num_q, &ws->Qmat, &c_ptr);
 
     if (with_adj)
     {
@@ -733,8 +769,17 @@ static void *sim_irm_workspace_cast(void *config_, void *dims_, void *opts_, voi
         assign_and_advance_blasfeo_dmat_mem(nY, nY, &ws->Hmat[ss], &c_ptr);
         assign_and_advance_blasfeo_dmat_mem(nq * ny, nY, &ws->Jq[ss], &c_ptr);
     }
-    assign_and_advance_blasfeo_dmat_mem(nY, nq * ny, &ws->Jqt, &c_ptr);
-    assign_and_advance_blasfeo_dmat_mem(nY, nY, &ws->zero_nY, &c_ptr);
+    if (lq)
+    {
+        assign_and_advance_blasfeo_dmat_mem(nY + nxu, nq * ny, &ws->Jqt_rq, &c_ptr);
+        for (int ss = 0; ss < num_q; ss++)
+            assign_and_advance_blasfeo_dmat_mem(nY, nq * ny, &ws->Qmat[ss], &c_ptr);
+    }
+    else
+    {
+        assign_and_advance_blasfeo_dmat_mem(nY, nq * ny, &ws->Jqt, &c_ptr);
+        assign_and_advance_blasfeo_dmat_mem(nY, nY, &ws->zero_nY, &c_ptr);
+    }
 
     for (int q = 0; q < nq; q++)
     {
@@ -750,6 +795,8 @@ static void *sim_irm_workspace_cast(void *config_, void *dims_, void *opts_, voi
         assign_and_advance_blasfeo_dmat_mem(nY, nxu, &ws->dG_dxu[ss], &c_ptr);
         assign_and_advance_blasfeo_dmat_mem(nY, nxu, &ws->dY_dxu[ss], &c_ptr);
     }
+    assign_and_advance_blasfeo_dmat_mem(nend, nxu, &ws->dYend_dxu, &c_ptr);
+    assign_and_advance_blasfeo_dmat_mem(nend, nend, &ws->Hmat_end, &c_ptr);
     for (int ss = 0; ss < num_forw; ss++)
         assign_and_advance_blasfeo_dmat_mem(nx, nxu, &ws->S_forw[ss], &c_ptr);
 
@@ -777,6 +824,14 @@ static void *sim_irm_workspace_cast(void *config_, void *dims_, void *opts_, voi
             assign_and_advance_blasfeo_dvec_mem(nx, &ws->xn_traj[ss], &c_ptr);
         for (int ss = 0; ss < num_steps; ss++)
             assign_and_advance_blasfeo_dvec_mem(nY, &ws->Y_traj[ss], &c_ptr);
+    }
+
+    ws->lq_work = NULL;
+    if (lq)
+    {
+        align_char_to(64, &c_ptr);
+        ws->lq_work = c_ptr;
+        c_ptr += sim_irm_lq_work_size(nY, nxu, nq * ny);
     }
 
     assert((char *) raw_memory + sim_irm_workspace_calculate_size(config_, dims_, opts_) >= c_ptr);
@@ -1014,6 +1069,7 @@ static void sim_irm_fill_drq_dxu(sim_irm_ctx *c)
  * -- one impl_ode_hess call per quadrature node, and no model Jacobian: the spread v = Jq mu
  * reads the stored Jq. It carries one sqrt(w_q) through Jq's scaling and lands in rq, which
  * is free after the forward pass; the block scaling per node adds the other sqrt(w_q).
+ * With LQ, ws->lambdaY holds w = L' mu and the same v is Q' w, since Jq = Q' L'.
  *
  * Only the upper triangle of Hess is built here; the caller closes with dtrtr_u.
  */
@@ -1043,7 +1099,11 @@ static void sim_irm_hess_accumulate(sim_irm_ctx *c, int ss)
     double step = c->step;
     acados_timer timer_ad;
 
-    blasfeo_dgemv_n(nq * ny, nY, 1.0, Jq, 0, 0, ws->lambdaY, 0, 0.0, ws->rq, 0, ws->rq, 0);
+    if (c->opts->factorization_method == LQ)
+        blasfeo_dgemv_t(nY, nq * ny, 1.0, &ws->Qmat[c->opts->jac_reuse ? 0 : ss], 0, 0, ws->lambdaY, 0,
+                        0.0, ws->rq, 0, ws->rq, 0);
+    else
+        blasfeo_dgemv_n(nq * ny, nY, 1.0, Jq, 0, 0, ws->lambdaY, 0, 0.0, ws->rq, 0, ws->rq, 0);
 
     c->x_in.x = ws->xt;
     c->x_in.xi = 0;
@@ -1141,12 +1201,19 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
     sim_irm_dims *dims = (sim_irm_dims *) dims_;
     sim_irm_memory *mem = (sim_irm_memory *) mem_;
 
-    // before the workspace cast: its layout depends on num_quads
+    // before the workspace cast: its layout depends on num_quads and factorization_method
     if (mem->nq != opts->num_quads)
     {
         printf("sim_irm: the workspace and grid were built for num_quads = %d but %d is requested.\n"
                "num_quads must be fixed before the integrator memory is allocated.\n",
                mem->nq, opts->num_quads);
+        exit(1);
+    }
+    if (mem->factorization_method != opts->factorization_method)
+    {
+        printf("sim_irm: the workspace was built for factorization_method = %d but %d is requested.\n"
+               "factorization_method must be fixed before the integrator memory is allocated.\n",
+               mem->factorization_method, opts->factorization_method);
         exit(1);
     }
 
@@ -1216,6 +1283,7 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
     }
 
     int with_adj = (opts->sens_adj || opts->sens_hess);
+    int lq = (opts->factorization_method == LQ);
 
     int newton_iter = opts->newton_iter;
     int num_steps = opts->num_steps;
@@ -1289,13 +1357,18 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
     // xtdot doubles as the warm-start derivative estimate between steps
     blasfeo_pack_dvec(nx, mem->xdot, 1, &ws->xtdot, 0);
 
-    blasfeo_dgese(nY, nY, 0.0, &ws->zero_nY, 0, 0);
+    if (!lq)
+        blasfeo_dgese(nY, nY, 0.0, &ws->zero_nY, 0, 0);
+
+    // LQ: Qmat holds the Q of the reflectors currently in Jqt_rq
+    int q_formed = 0;
 
     /* ---- integration ---- */
     for (int ss = 0; ss < num_steps; ss++)
     {
         struct blasfeo_dmat *Hmat_ss = &ws->Hmat[(with_adj && !opts->jac_reuse) ? ss : 0];
         struct blasfeo_dmat *Jq_ss = &ws->Jq[(with_adj && !opts->jac_reuse) ? ss : 0];
+        struct blasfeo_dmat *Qmat_ss = lq ? &ws->Qmat[(opts->sens_hess && !opts->jac_reuse) ? ss : 0] : NULL;
         struct blasfeo_dmat *dG_dxu_ss = &ws->dG_dxu[with_adj ? ss : 0];
         struct blasfeo_dmat *dY_dxu_ss = &ws->dY_dxu[with_adj ? ss : 0];
         struct blasfeo_dmat *S_forw_ss = &ws->S_forw[with_adj ? ss : 0];
@@ -1332,17 +1405,45 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
 
             sim_irm_assemble(c, jac_update);
 
-            // Gauss-Newton step: H = Jq'Jq is symmetric positive definite
             acados_tic(&timer_la);
-            if (jac_update)
+            if (lq)
             {
-                blasfeo_dgetr(nq * ny, nY, Jq_ss, 0, 0, &ws->Jqt, 0, 0);
-                blasfeo_dsyrk_dpotrf_ln(nY, nq * ny, &ws->Jqt, 0, 0, &ws->Jqt, 0, 0,
-                                        &ws->zero_nY, 0, 0, Hmat_ss, 0, 0);
+                // Gauss-Newton step from Jq' = L Q: L' dY = Q rq
+                if (jac_update)
+                {
+                    // the reflections that reduce Jq' to L carry the appended rq' into (Q rq)'
+                    blasfeo_dgetr(nq * ny, nY, Jq_ss, 0, 0, &ws->Jqt_rq, 0, 0);
+                    blasfeo_drowin(nq * ny, 1.0, ws->rq, 0, &ws->Jqt_rq, nY, 0);
+                    blasfeo_dgelqf(nY + 1, nq * ny, &ws->Jqt_rq, 0, 0, &ws->Jqt_rq, 0, 0, ws->lq_work);
+                    blasfeo_dtrcp_l(nY, &ws->Jqt_rq, 0, 0, Hmat_ss, 0, 0);
+                    blasfeo_drowex(nY, 1.0, &ws->Jqt_rq, nY, 0, ws->dY, 0);
+                    q_formed = 0;
+                }
+                else
+                {
+                    // the frozen Jacobian's Q, formed on first use
+                    if (!q_formed)
+                    {
+                        blasfeo_dorglq(nY, nq * ny, nY, &ws->Jqt_rq, 0, 0, Qmat_ss, 0, 0, ws->lq_work);
+                        q_formed = 1;
+                    }
+                    blasfeo_dgemv_n(nY, nq * ny, 1.0, Qmat_ss, 0, 0, ws->rq, 0, 0.0, ws->dY, 0, ws->dY, 0);
+                }
+                blasfeo_dtrsv_ltn(nY, Hmat_ss, 0, 0, ws->dY, 0, ws->dY, 0);
             }
-            blasfeo_dgemv_n(nY, nq * ny, 1.0, &ws->Jqt, 0, 0, ws->rq, 0, 0.0, ws->dY, 0, ws->dY, 0);
-            blasfeo_dtrsv_lnn(nY, Hmat_ss, 0, 0, ws->dY, 0, ws->dY, 0);
-            blasfeo_dtrsv_ltn(nY, Hmat_ss, 0, 0, ws->dY, 0, ws->dY, 0);
+            else
+            {
+                // Gauss-Newton step: H = Jq'Jq is symmetric positive definite
+                if (jac_update)
+                {
+                    blasfeo_dgetr(nq * ny, nY, Jq_ss, 0, 0, &ws->Jqt, 0, 0);
+                    blasfeo_dsyrk_dpotrf_ln(nY, nq * ny, &ws->Jqt, 0, 0, &ws->Jqt, 0, 0,
+                                            &ws->zero_nY, 0, 0, Hmat_ss, 0, 0);
+                }
+                blasfeo_dgemv_n(nY, nq * ny, 1.0, &ws->Jqt, 0, 0, ws->rq, 0, 0.0, ws->dY, 0, ws->dY, 0);
+                blasfeo_dtrsv_lnn(nY, Hmat_ss, 0, 0, ws->dY, 0, ws->dY, 0);
+                blasfeo_dtrsv_ltn(nY, Hmat_ss, 0, 0, ws->dY, 0, ws->dY, 0);
+            }
             timing_la += acados_toc(&timer_la);
 
             blasfeo_daxpy(nY, -1.0, ws->dY, 0, ws->Y, 0, ws->Y, 0);
@@ -1366,48 +1467,99 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
         if (mem->export_stages && opts->sens_forw)
             blasfeo_unpack_dvec(nY, ws->Y, 0, mem->irm_export_Y_traj + ss * nY, 1);
 
-        /* forward sensitivity of the frozen tangent system G = Jq*'rq = 0:
-         * G_Y = H (already factorised), G_xu = Jq'drq_dxu */
+        /* forward sensitivity of the frozen tangent system G = Jq*'rq = 0: G_Y = L L' and G_xu = L dG_dxu, so a single solve with L' remains after the chain.
+         * dG_dxu = L^-1 Jq'drq_dxu, which LQ gets directly as Q drq_dxu. */
         if (opts->sens_forw)
         {
             // an iteration-count exit left the assembly a full step behind Y: redo at Y
-            if (!tol_exit && !opts->jac_reuse)
+            int refactor = !tol_exit && !opts->jac_reuse;
+            if (lq)
             {
-                sim_irm_assemble(c, 1);
+                // the Hessian spread needs Q itself; without it, the factorisation can deliver Q drq_dxu
+                int append = refactor && !opts->sens_hess;
+                if (refactor)
+                    sim_irm_assemble(c, 1);
+                sim_irm_fill_drq_dxu(c);
                 acados_tic(&timer_la);
-                blasfeo_dgetr(nq * ny, nY, Jq_ss, 0, 0, &ws->Jqt, 0, 0);
-                blasfeo_dsyrk_dpotrf_ln(nY, nq * ny, &ws->Jqt, 0, 0, &ws->Jqt, 0, 0,
-                                        &ws->zero_nY, 0, 0, Hmat_ss, 0, 0);
+                if (append)
+                {
+                    // drq_dxu' appended below Jq' comes out of the factorisation as (Q drq_dxu)'
+                    blasfeo_dgetr(nq * ny, nY, Jq_ss, 0, 0, &ws->Jqt_rq, 0, 0);
+                    blasfeo_dgetr(nq * ny, nxu, ws->drq_dxu, 0, 0, &ws->Jqt_rq, nY, 0);
+                    blasfeo_dgelqf(nY + nxu, nq * ny, &ws->Jqt_rq, 0, 0, &ws->Jqt_rq, 0, 0, ws->lq_work);
+                    blasfeo_dtrcp_l(nY, &ws->Jqt_rq, 0, 0, Hmat_ss, 0, 0);
+                    blasfeo_dgetr(nxu, nY, &ws->Jqt_rq, nY, 0, dG_dxu_ss, 0, 0);
+                    q_formed = 0;
+                }
+                else
+                {
+                    if (refactor)
+                    {
+                        blasfeo_dgetr(nq * ny, nY, Jq_ss, 0, 0, &ws->Jqt_rq, 0, 0);
+                        blasfeo_dgelqf(nY, nq * ny, &ws->Jqt_rq, 0, 0, &ws->Jqt_rq, 0, 0, ws->lq_work);
+                        blasfeo_dtrcp_l(nY, &ws->Jqt_rq, 0, 0, Hmat_ss, 0, 0);
+                        q_formed = 0;
+                    }
+                    // the last factorisation had Jq' on top, so its first nY reflectors are those of Jq'
+                    if (!q_formed)
+                    {
+                        blasfeo_dorglq(nY, nq * ny, nY, &ws->Jqt_rq, 0, 0, Qmat_ss, 0, 0, ws->lq_work);
+                        q_formed = 1;
+                    }
+                    blasfeo_dgemm_nn(nY, nxu, nq * ny, 1.0, Qmat_ss, 0, 0, ws->drq_dxu, 0, 0,
+                                     0.0, dG_dxu_ss, 0, 0, dG_dxu_ss, 0, 0);
+                }
+                timing_la += acados_toc(&timer_la);
+            }
+            else
+            {
+                if (refactor)
+                {
+                    sim_irm_assemble(c, 1);
+                    acados_tic(&timer_la);
+                    blasfeo_dgetr(nq * ny, nY, Jq_ss, 0, 0, &ws->Jqt, 0, 0);
+                    blasfeo_dsyrk_dpotrf_ln(nY, nq * ny, &ws->Jqt, 0, 0, &ws->Jqt, 0, 0,
+                                            &ws->zero_nY, 0, 0, Hmat_ss, 0, 0);
+                    timing_la += acados_toc(&timer_la);
+                }
+
+                sim_irm_fill_drq_dxu(c);
+
+                acados_tic(&timer_la);
+                blasfeo_dgemm_nn(nY, nxu, nq * ny, 1.0, &ws->Jqt, 0, 0, ws->drq_dxu, 0, 0,
+                                 0.0, dG_dxu_ss, 0, 0, dG_dxu_ss, 0, 0);
                 timing_la += acados_toc(&timer_la);
             }
 
-            sim_irm_fill_drq_dxu(c);
+            // only the Hessian sweep reads more than the X_ns and Z rows, which back substitution with L' reaches first
+            int r0 = opts->sens_hess ? 0 : (ns - 1) * nx;
+            struct blasfeo_dmat *dYr_dxu = opts->sens_hess ? dY_dxu_ss : &ws->dYend_dxu;
+            struct blasfeo_dmat *Hmat_r = opts->sens_hess ? Hmat_ss : &ws->Hmat_end;
 
             acados_tic(&timer_la);
-            blasfeo_dgemm_nn(nY, nxu, nq * ny, 1.0, &ws->Jqt, 0, 0, ws->drq_dxu, 0, 0,
-                             0.0, dG_dxu_ss, 0, 0, dG_dxu_ss, 0, 0);
+            blasfeo_dtrtr_l(nY - r0, Hmat_ss, r0, r0, Hmat_r, 0, 0);
+            if (!lq)
+                blasfeo_dtrsm_llnn(nY, nxu, 1.0, Hmat_ss, 0, 0, dG_dxu_ss, 0, 0, dG_dxu_ss, 0, 0);
             timing_la += acados_toc(&timer_la);
 
             // chain the entry-local rhs through the incoming S_forw
             if (c->identity_seed)
             {
-                blasfeo_dgecp(nY, nxu, dG_dxu_ss, 0, 0, dY_dxu_ss, 0, 0);
+                blasfeo_dgecp(nY - r0, nxu, dG_dxu_ss, r0, 0, dYr_dxu, 0, 0);
             }
             else
             {
-                blasfeo_dgemm_nn(nY, nxu, nx, 1.0, dG_dxu_ss, 0, 0, S_forw_ss, 0, 0,
-                                 0.0, dY_dxu_ss, 0, 0, dY_dxu_ss, 0, 0);
-                blasfeo_dgead(nY, nu, 1.0, dG_dxu_ss, 0, nx, dY_dxu_ss, 0, nx);
+                blasfeo_dgemm_nn(nY - r0, nxu, nx, 1.0, dG_dxu_ss, r0, 0, S_forw_ss, 0, 0,
+                                 0.0, dYr_dxu, 0, 0, dYr_dxu, 0, 0);
+                blasfeo_dgead(nY - r0, nu, 1.0, dG_dxu_ss, r0, nx, dYr_dxu, 0, nx);
             }
 
             acados_tic(&timer_la);
-            blasfeo_dtrsm_llnn(nY, nxu, 1.0, Hmat_ss, 0, 0, dY_dxu_ss, 0, 0, dY_dxu_ss, 0, 0);
-            blasfeo_dtrtr_l(nY, Hmat_ss, 0, 0, Hmat_ss, 0, 0);
-            blasfeo_dtrsm_lunn(nY, nxu, 1.0, Hmat_ss, 0, 0, dY_dxu_ss, 0, 0, dY_dxu_ss, 0, 0);
+            blasfeo_dtrsm_lunn(nY - r0, nxu, 1.0, Hmat_r, 0, 0, dYr_dxu, 0, 0, dYr_dxu, 0, 0);
             timing_la += acados_toc(&timer_la);
 
             // dY_dxu holds -dY/d(x0,u): the rhs went in as G_xi, not -G_xi
-            blasfeo_dgecpsc(nx, nxu, -1.0, dY_dxu_ss, (ns - 1) * nx, 0, S_forw_next, 0, 0);
+            blasfeo_dgecpsc(nx, nxu, -1.0, dYr_dxu, (ns - 1) * nx - r0, 0, S_forw_next, 0, 0);
 
             // z is reported at the start of the interval, outside its own basis, so
             // its sensitivity is the algebraic interpolant extrapolated to tau = 0
@@ -1419,7 +1571,7 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
                     {
                         double s = 0.0;
                         for (int j = 1; j < nn; j++)
-                            s -= mem->Ez_0[j - 1] * blasfeo_dgeex1(dY_dxu_ss, nX + (j - 1) * nz + ii, jj);
+                            s -= mem->Ez_0[j - 1] * blasfeo_dgeex1(dYr_dxu, nX - r0 + (j - 1) * nz + ii, jj);
                         out->S_algebraic[ii + jj * nz] = s;
                     }
                 }
@@ -1476,22 +1628,29 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
             blasfeo_dvecse(nY, 0.0, ws->lambdaY, 0);
             blasfeo_dveccpsc(nx, -1.0, ws->lambda, 0, ws->lambdaY, (ns - 1) * nx);
 
-            // H is symmetric, so the stage solve's Cholesky factor serves unchanged
+            // H = L L' and dG_dxu = L^-1 G_xu, so the carry below needs only w = L' mu
             acados_tic(&timer_la);
             blasfeo_dtrsv_lnn(nY, Hmat_ss, 0, 0, ws->lambdaY, 0, ws->lambdaY, 0);
-            blasfeo_dtrsv_ltn(nY, Hmat_ss, 0, 0, ws->lambdaY, 0, ws->lambdaY, 0);
             timing_la += acados_toc(&timer_la);
 
-            /* lambda <- [ A' lambda_x ; lambda_u + B' lambda_x ], with [A|B] the local
-             * dx_next/d(xn,u). Since [A|B]' lambda_x = dG_dxu' mu, the whole carry is one
-             * gemv and [A|B] is never formed. The x block is cleared first: x_next = X_ns
-             * has no direct x_n term. */
+            /* lambda <- [ A' lambda_x ; lambda_u + B' lambda_x ], with [A|B] the local dx_next/d(xn,u).
+             * Since [A|B]' lambda_x = dG_dxu' w, the whole carry is one gemv and [A|B] is never formed.
+             * The x block is cleared first: x_next = X_ns has no direct x_n term. */
             blasfeo_dvecse(nx, 0.0, ws->lambda, 0);
             blasfeo_dgemv_t(nY, nxu, 1.0, &ws->dG_dxu[ss], 0, 0, ws->lambdaY, 0,
                             1.0, ws->lambda, 0, ws->lambda, 0);
 
             if (opts->sens_hess)
+            {
+                // the CHOLESKY spread reads mu = L'^-1 w
+                if (!lq)
+                {
+                    acados_tic(&timer_la);
+                    blasfeo_dtrsv_ltn(nY, Hmat_ss, 0, 0, ws->lambdaY, 0, ws->lambdaY, 0);
+                    timing_la += acados_toc(&timer_la);
+                }
                 sim_irm_hess_accumulate(c, ss);
+            }
         }
     }
 

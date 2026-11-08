@@ -37,6 +37,7 @@ class AcadosSimOptions:
     def __init__(self):
         self.__integrator_type = 'ERK'
         self.__collocation_type = 'GAUSS_LEGENDRE'
+        self.__sim_method_factorization_method = 'CHOLESKY'
         self.__Tsim = None
 
         # NOTE: internal names have sim_method_ prefix for intercompatibility of sim and ocp templates
@@ -108,6 +109,29 @@ class AcadosSimOptions:
             self.__sim_method_num_quads = sim_method_num_quads
         else:
             raise ValueError('Invalid sim_method_num_quads value. sim_method_num_quads must be a positive integer.')
+
+    @property
+    def sim_method_factorization_method(self):
+        """
+        Factorization of the Gauss-Newton stage system.
+
+        'CHOLESKY' factorizes Jq'Jq, which squares the condition number of the stage Jacobian Jq.
+        'LQ' factorizes Jq' = L Q instead and does not square it, at a higher cost.
+        Only used by integrator_type == 'IRM'.
+
+        Type: str in ('CHOLESKY', 'LQ')
+        Default: 'CHOLESKY'
+        """
+        return self.__sim_method_factorization_method
+
+    @sim_method_factorization_method.setter
+    def sim_method_factorization_method(self, sim_method_factorization_method):
+        factorization_methods = ('CHOLESKY', 'LQ')
+        if sim_method_factorization_method in factorization_methods:
+            self.__sim_method_factorization_method = sim_method_factorization_method
+        else:
+            raise ValueError('Invalid sim_method_factorization_method value. Possible values are:\n\n' \
+                    + ',\n'.join(factorization_methods) + '.\n\nYou have: ' + str(sim_method_factorization_method) + '.\n\n')
 
     @property
     def num_steps(self):
@@ -735,6 +759,8 @@ class AcadosSim:
         sim.solver_options.T = ocp.solver_options.time_steps[0]
 
         sim.solver_options.num_stages = ocp.solver_options.sim_method_num_stages[0]
+        sim.solver_options.sim_method_num_quads = ocp.solver_options.sim_method_num_quads
+        sim.solver_options.sim_method_factorization_method = ocp.solver_options.sim_method_factorization_method
         sim.solver_options.num_steps = ocp.solver_options.sim_method_num_steps[0]
         sim.solver_options.newton_iter = ocp.solver_options.sim_method_newton_iter
         sim.solver_options.newton_tol = ocp.solver_options.sim_method_newton_tol
