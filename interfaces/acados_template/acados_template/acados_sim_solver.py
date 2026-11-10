@@ -332,7 +332,7 @@ class AcadosSimSolver:
             self.set('x', x)
         if u is not None:
             self.set('u', u)
-        if self.sim.solver_options.integrator_type == "IRK":
+        if self.sim.solver_options.integrator_type in ("IRK", "IRM"):
             if z is not None:
                 self.set('z', z)
             if xdot is not None:

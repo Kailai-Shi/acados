@@ -263,8 +263,17 @@ void sim_irm_opts_initialize_default(void *config_, void *dims_, void *opts_)
     opts->newton_tol = 1e-8;
     opts->cost_computation = false;
     opts->export_stages = false;
-    opts->output_z = false;
-    opts->sens_algebraic = false;
+    
+    if (dims->nz > 0)
+    {
+        opts->output_z = true;
+        opts->sens_algebraic = true;
+    }
+    else
+    {
+        opts->output_z = false;
+        opts->sens_algebraic = false;
+    }
 
     assert(opts->ns <= NS_MAX && "ns > NS_MAX!");
 
