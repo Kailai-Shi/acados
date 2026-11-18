@@ -33,7 +33,7 @@ typedef struct
 
 typedef struct
 {
-    // implicit ode residual F(xdot, x, z, u); required by jac_reuse
+    // implicit ode residual F(xdot, x, z, u); required by jac_reuse and log_residual
     external_function_generic *impl_ode_fun;
     // F & jac_x & jac_xdot & jac_u & jac_z; the assembly's one call per node
     external_function_generic *impl_ode_fun_jac_x_xdot_u_z;
@@ -81,6 +81,9 @@ typedef struct
     double time_sim;
     double time_ad;
     double time_la;
+
+    double res_sim;        // 2-norm of the weighted residual rq at the returned Y, max over the sub-steps
+    double sim_step_norm;  // inf norm of the last Gauss-Newton step, max over the sub-steps
 
 } sim_irm_memory;
 

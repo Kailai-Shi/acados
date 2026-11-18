@@ -126,6 +126,7 @@ typedef struct
     bool sens_hess;
     bool cost_computation;
     bool export_stages;   // 1 -- allocate & fill the IRK stage export buffers
+    bool log_residual;    // 1 -- evaluate the stage system at the returned stage values and store its norm, IRK and IRM
     ocp_nlp_cost_t cost_type;
 
     bool output_z;        // 1 -- if zn should be computed

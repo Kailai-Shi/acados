@@ -299,6 +299,12 @@ classdef AcadosOcpSolver < handle
         end
 
         function value = get(obj, field, varargin)
+            if strcmp('res_sim', field) || strcmp('sim_step_norm', field)
+                residuals = obj.get_sim_residuals();
+                value = residuals.(field);
+                return;
+            end
+
             if strcmp('qp_iter_all', field)
                 full_stats = obj.t_ocp.get('stat');
                 if strcmp(obj.ocp.solver_options.nlp_solver_type, 'SQP')
@@ -812,6 +818,35 @@ classdef AcadosOcpSolver < handle
             stages.num_stages = ns;
             stages.nx = nx;
             stages.nz = nz;
+        end
+
+
+        function residuals = get_sim_residuals(obj)
+            % How well each integrator solved its stage system in its last call, one value per shooting interval. IRK and IRM.
+            % Requires ocp.solver_options.sim_method_log_residual = true at solver creation.
+            %
+            % res_sim: the stage system evaluated at the returned stage values. IRK: inf norm of the stage equations G(K). IRM: 2-norm of the weighted residual rq(Y), sqrt(sum_q w_q |F_q|^2) over the quadrature nodes with the Gauss-Legendre weights w_q, which sum to 1.
+            % sim_step_norm: inf norm of the last Newton (IRK) or Gauss-Newton (IRM) step, the quantity sim_method_newton_tol is compared with.
+            % With several sub-steps both are the maximum over them. Every later integrator call (a line search, the rti_log_residuals evaluation, a recomputation of the residuals) overwrites them.
+            opts = obj.ocp.solver_options;
+            if ~any(strcmp(opts.integrator_type, {'IRK', 'IRM'}))
+                error('get_sim_residuals supports integrator_type ''IRK'' and ''IRM''; got ''%s''.', opts.integrator_type);
+            end
+            if ~opts.sim_method_log_residual
+                error('the residuals were not logged; set ocp.solver_options.sim_method_log_residual = true before creating the solver.');
+            end
+
+            residuals = struct();
+            try
+                residuals.res_sim = obj.t_ocp.get('res_sim');
+                residuals.sim_step_norm = obj.t_ocp.get('sim_step_norm');
+            catch ME
+                if contains(ME.message, 'not supported')
+                    error(['%s\nThe ocp_get MEX in %s was compiled before res_sim existed; recompile it once by deleting that folder ', ...
+                           'or by creating the solver with solver_creation_opts.compile_interface = true.'], ME.message, obj.solver_creation_opts.output_dir);
+                end
+                rethrow(ME);
+            end
         end
 
 

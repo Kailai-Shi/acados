@@ -476,6 +476,11 @@ void sim_opts_set_(sim_opts *opts, const char *field, void *value)
         bool *export_stages = (bool *) value;
         opts->export_stages = *export_stages;
     }
+    else if (!strcmp(field, "log_residual"))
+    {
+        bool *log_residual = (bool *) value;
+        opts->log_residual = *log_residual;
+    }
     else if (!strcmp(field, "sens_forw"))
     {
         bool *sens_forw = (bool *) value;
@@ -568,6 +573,11 @@ void sim_opts_get_(sim_config *config, sim_opts *opts, const char *field, void *
     {
         int *int_ptr = value;
         *int_ptr = opts->export_stages;
+    }
+    else if (!strcmp(field, "log_residual"))
+    {
+        int *int_ptr = value;
+        *int_ptr = opts->log_residual;
     }
     else
     {

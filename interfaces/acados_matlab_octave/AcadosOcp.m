@@ -1013,6 +1013,10 @@ classdef AcadosOcp < handle
                 error('Option sens_forw_p=true is currently only supported for integrator_type = ERK and IRK.');
             end
 
+            if opts.sim_method_log_residual && ~any(strcmp(opts.integrator_type, {'IRK', 'IRM'}))
+                error('Option sim_method_log_residual=true is only supported for integrator_type = IRK and IRM.');
+            end
+
             if strcmp(opts.integrator_type, 'IRM')
                 if ~strcmp(opts.collocation_type, 'GAUSS_RADAU_IIA')
                     warning(['integrator_type = IRM supports only collocation_type = GAUSS_RADAU_IIA, ', ...

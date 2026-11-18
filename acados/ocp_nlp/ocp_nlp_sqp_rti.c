@@ -230,6 +230,8 @@ acados_size_t ocp_nlp_sqp_rti_memory_calculate_size(void *config_,
         stat_n += 4;  // nlp_res
     if (nlp_opts->ext_qp_res)
         stat_n += 4;  // qp_res
+    if (nlp_opts->log_sim_residual)
+        stat_n += 2;  // res_sim, sim_step_norm
     size += stat_n*stat_m*sizeof(double);
 
     size += 8;  // initial align
@@ -270,6 +272,9 @@ void *ocp_nlp_sqp_rti_memory_assign(void *config_, void *dims_,
         mem->stat_n += 4;  // nlp_res
     if (nlp_opts->ext_qp_res)
         mem->stat_n += 4;  // qp_res
+    mem->log_sim_residual = nlp_opts->log_sim_residual;
+    if (mem->log_sim_residual)
+        mem->stat_n += 2;  // res_sim, sim_step_norm
     c_ptr += mem->stat_m*mem->stat_n*sizeof(double);
 
     for (int i=0; i<mem->stat_m * mem->stat_n; i++)
@@ -518,6 +523,8 @@ static void ocp_nlp_sqp_rti_feedback_step(ocp_nlp_config *config, ocp_nlp_dims *
         ocp_nlp_res_compute(dims, nlp_opts, nlp_in, nlp_out, nlp_mem->nlp_res, nlp_mem, nlp_work);
         rti_store_residuals_in_stats(opts, mem);
     }
+    if (mem->log_sim_residual)
+        ocp_nlp_get_sim_residuals(config, dims, nlp_mem, mem->stat+(mem->stat_n*(nlp_mem->iter+1)-2), mem->stat+(mem->stat_n*(nlp_mem->iter+1)-1));
     nlp_mem->iter += 1;
 
     // regularization

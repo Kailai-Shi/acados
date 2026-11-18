@@ -465,6 +465,13 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
             mexErrMsgTxt(buffer);
         }
     }
+    else if (!strcmp(field, "res_sim") || !strcmp(field, "sim_step_norm"))
+    {
+        plhs[0] = mxCreateNumericMatrix(N, 1, mxDOUBLE_CLASS, mxREAL);
+        double *mat_ptr = mxGetPr( plhs[0] );
+        for (ii=0; ii<N; ii++)
+            ocp_nlp_get_at_stage(solver, ii, field, mat_ptr+ii);
+    }
     else if (!strcmp(field, "status"))
     {
         plhs[0] = mxCreateNumericMatrix(1, 1, mxDOUBLE_CLASS, mxREAL);

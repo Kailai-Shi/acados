@@ -37,6 +37,7 @@ classdef AcadosOcpOptions < handle
         sim_method_jac_reuse
         sim_method_detect_gnsf
         sim_method_export_stages  %  fill buffers with the integrator's substep states and stage values (IRK: K, IRM: Y), read with get_stages
+        sim_method_log_residual   %  evaluate the stage system at the returned stage values and store its norm and the last Newton step (IRK and IRM), read with get_sim_residuals
         time_steps
         shooting_nodes
         cost_scaling
@@ -170,6 +171,7 @@ classdef AcadosOcpOptions < handle
             obj.sim_method_newton_tol = 0.0;
             obj.sim_method_jac_reuse = 0;
             obj.sim_method_export_stages = false;
+            obj.sim_method_log_residual = false;
             obj.time_steps = [];
             obj.Tsim = [];
             obj.qp_solver = 'PARTIAL_CONDENSING_HPIPM';

@@ -202,6 +202,8 @@ acados_size_t ocp_nlp_sqp_memory_calculate_size(void *config_, void *dims_, void
     int stat_n = 7;
     if (nlp_opts->ext_qp_res)
         stat_n += 4;
+    if (nlp_opts->log_sim_residual)
+        stat_n += 2;
     size += stat_n*stat_m*sizeof(double);
 
     size += 3*8;  // align
@@ -246,6 +248,9 @@ void *ocp_nlp_sqp_memory_assign(void *config_, void *dims_, void *opts_, void *i
     mem->stat_n = 7;
     if (nlp_opts->ext_qp_res)
         mem->stat_n += 4;
+    mem->log_sim_residual = nlp_opts->log_sim_residual;
+    if (mem->log_sim_residual)
+        mem->stat_n += 2;
     c_ptr += mem->stat_m*mem->stat_n*sizeof(double);
 
     // timeout memory
@@ -546,6 +551,13 @@ int ocp_nlp_sqp(void *config_, void *dims_, void *nlp_in_, void *nlp_out_,
             ocp_nlp_res_compute(dims, nlp_opts, nlp_in, nlp_out, nlp_res, nlp_mem, nlp_work);
             ocp_nlp_res_get_inf_norm(nlp_res, &nlp_out->inf_norm_res);
         }
+        else if (mem->log_sim_residual)
+        {
+            // without the linearization, the integrators have not been evaluated at the returned iterate
+            acados_tic(&timer1);
+            ocp_nlp_eval_dynamics_fun(config, dims, nlp_in, nlp_opts, nlp_mem, nlp_work);
+            nlp_timings->time_lin += acados_toc(&timer1);
+        }
 
         // Initialize globalization strategies (do not move outside the SQP loop)
         if (nlp_mem->iter == 0)
@@ -560,6 +572,8 @@ int ocp_nlp_sqp(void *config_, void *dims_, void *nlp_in_, void *nlp_out_,
             mem->stat[mem->stat_n*nlp_mem->iter+1] = nlp_res->inf_norm_res_eq;
             mem->stat[mem->stat_n*nlp_mem->iter+2] = nlp_res->inf_norm_res_ineq;
             mem->stat[mem->stat_n*nlp_mem->iter+3] = nlp_res->inf_norm_res_comp;
+            if (mem->log_sim_residual)
+                ocp_nlp_get_sim_residuals(config, dims, nlp_mem, mem->stat+(mem->stat_n*(nlp_mem->iter+1)-2), mem->stat+(mem->stat_n*(nlp_mem->iter+1)-1));
         }
 
         // Output

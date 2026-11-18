@@ -270,6 +270,7 @@ void sim_irk_opts_initialize_default(void *config_, void *dims_, void *opts_)
     opts->tableau_size = opts->ns;
     opts->cost_computation = false;
     opts->export_stages = false;
+    opts->log_residual = false;
 
     // TODO(oj): check if constr h or cost depend on z, turn on in this case only.
     if (dims->nz > 0)
@@ -547,6 +548,16 @@ void sim_irk_memory_get(void *config_, void *dims_, void *mem_, const char *fiel
     {
         double *ptr = value;
         *ptr = mem->time_la;
+    }
+    else if (!strcmp(field, "res_sim"))
+    {
+        double *ptr = value;
+        *ptr = mem->res_sim;
+    }
+    else if (!strcmp(field, "sim_step_norm"))
+    {
+        double *ptr = value;
+        *ptr = mem->sim_step_norm;
     }
     else if (!strcmp(field, "cost_hess"))
     {
@@ -961,6 +972,7 @@ void sim_irk_compute_z_and_algebraic_sens(sim_irk_dims *dims, sim_opts *opts, si
 
         // impl_ode_fun_jac_x_xdot_z
         ws->impl_ode_res_out.x = rG;
+        ws->impl_ode_res_out.xi = 0;
 
         ws->impl_ode_fun_jac_x_xdot_z_type_out[0] = BLASFEO_DVEC_ARGS;
         ws->impl_ode_fun_jac_x_xdot_z_out[0] = &ws->impl_ode_res_out;
@@ -1390,6 +1402,8 @@ void sim_irk_backsolve_jacG_mat(sim_irk_dims *dims, sim_opts *opts, sim_irk_work
 
 void sim_irk_solve(sim_irk_dims *dims, sim_opts *opts, sim_in *in, sim_out *out, sim_irk_memory *mem, sim_irk_workspace *ws, irk_model *model, int ss)
 {
+    double step_norm = 0.0;
+
     for (int iter = 0; iter < opts->newton_iter; iter++)
     {
         if ((opts->jac_reuse && (ss == 0) && (iter == 0)) || (!opts->jac_reuse))
@@ -1409,16 +1423,27 @@ void sim_irk_solve(sim_irk_dims *dims, sim_opts *opts, sim_in *in, sim_out *out,
         blasfeo_daxpy(NK, -1.0, ws->rG, 0, ws->K, 0, ws->K, 0);
 
         // check early termination based on tolerance
-        if (opts->newton_tol > 0)
+        if (opts->newton_tol > 0 || opts->log_residual)
         {
-            double norm;
-            blasfeo_dvecnrm_inf(NK, ws->rG, 0, &norm);
-            if (norm < opts->newton_tol)
+            blasfeo_dvecnrm_inf(NK, ws->rG, 0, &step_norm);
+            if (opts->newton_tol > 0 && step_norm < opts->newton_tol)
             {
                 break;
             }
         }
     } // end newton_iter
+
+    if (opts->log_residual)
+    {
+        // the loop evaluated G before its last step, not at the returned K
+        double res_norm;
+        sim_irk_eval_G(dims, opts, in, mem, ws, model, ss);
+        blasfeo_dvecnrm_inf(NK, ws->rG, 0, &res_norm);
+        if (isnan(res_norm) || res_norm > mem->res_sim)
+            mem->res_sim = res_norm;
+        if (isnan(step_norm) || step_norm > mem->sim_step_norm)
+            mem->sim_step_norm = step_norm;
+    }
 }
 
 void sim_irk_compute_cost(sim_irk_dims *dims, sim_opts *opts, sim_in *in, sim_irk_memory *mem, sim_irk_workspace *ws, int ss)
@@ -1859,6 +1884,9 @@ int sim_irk(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
      *       - Initialize workspace & memory
      ************************************************/
     sim_irk_initialize(dims, opts, in, out, mem, ws, model);
+
+    mem->res_sim = 0.0;
+    mem->sim_step_norm = 0.0;
 
     // TODO(dimitris, FreyJo): implement NF (number of forward sensis) properly, instead of nx+nu?
 

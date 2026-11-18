@@ -70,6 +70,7 @@ typedef struct
     double *stat;
     int stat_m;
     int stat_n;
+    int log_sim_residual;
 
     double step_norm;
     double timeout_estimated_per_iteration_time;

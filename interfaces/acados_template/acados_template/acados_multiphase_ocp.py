@@ -137,6 +137,8 @@ class AcadosMultiphaseOptions:
 
         if 'IRM' in self.integrator_type:
             raise NotImplementedError("integrator_type='IRM' is not supported by AcadosMultiphaseOcp.")
+        if opts.sim_method_log_residual:
+            raise NotImplementedError("sim_method_log_residual=True is not supported by AcadosMultiphaseOcp.")
 
 
     @classmethod

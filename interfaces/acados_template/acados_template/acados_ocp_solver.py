@@ -597,6 +597,31 @@ class AcadosOcpSolver:
                 "num_steps": num_steps, "num_stages": ns, "nx": nx, "nz": nz}
 
 
+    def get_sim_residuals(self):
+        """
+        How well each integrator solved its stage system in its last call, one value per shooting interval. IRK and IRM.
+        Requires solver_options.sim_method_log_residual = True at solver creation.
+
+        'res_sim': the stage system evaluated at the returned stage values. IRK: inf norm of the stage equations G(K). IRM: 2-norm of the weighted residual rq(Y), sqrt(sum_q w_q |F_q|^2) over the quadrature nodes with the Gauss-Legendre weights w_q, which sum to 1.
+        'sim_step_norm': inf norm of the last Newton (IRK) or Gauss-Newton (IRM) step, the quantity sim_method_newton_tol is compared with.
+        With several sub-steps both are the maximum over them. Every later integrator call (a line search, the rti_log_residuals evaluation, get_residuals(recompute=True)) overwrites them.
+        """
+        opts = self.ocp.solver_options
+        if opts.integrator_type not in ('IRK', 'IRM'):
+            raise NotImplementedError(f"get_sim_residuals supports integrator_type 'IRK' and 'IRM'; got '{opts.integrator_type}'.")
+        if not opts.sim_method_log_residual:
+            raise RuntimeError("the residuals were not logged; set solver_options.sim_method_log_residual = True before creating the solver.")
+
+        out = {}
+        value = c_double(0)
+        for field in ('res_sim', 'sim_step_norm'):
+            out[field] = np.zeros(self.N)
+            for i in range(self.N):
+                self.__acados_lib.ocp_nlp_get_at_stage(self.nlp_solver, i, field.encode('utf-8'), byref(value))
+                out[field][i] = value.value
+        return out
+
+
     def get_butcher_tableau(self, num_stages: int):
         try:
             size_fun = getattr(self.shared_lib, "butcher_tableau_work_calculate_size")
@@ -1433,19 +1458,26 @@ class AcadosOcpSolver:
             - qp_res_eq: residual wrt equality constraints (dynamics) of the last QP solution
             - qp_res_ineq: residual wrt inequality constraints (constraints)  of the last QP solution
             - qp_res_comp: residual wrt complementarity conditions of the last QP solution
+            - res_sim: residual of the integrators' stage systems, maximum over the shooting intervals, see get_sim_residuals
+            - sim_step_norm: last Newton step of the integrators, maximum over the shooting intervals, see get_sim_residuals
         """
         stat = self.get_stats("statistics")
+        log_sim = self.ocp.solver_options.sim_method_log_residual and self.ocp.solver_options.N_horizon > 0
 
         if self.ocp.solver_options.nlp_solver_type == 'SQP':
             print('\niter\tres_stat\tres_eq\t\tres_ineq\tres_comp\tqp_stat\tqp_iter\talpha')
-            if stat.shape[0]>8:
+            if self.ocp.solver_options.nlp_solver_ext_qp_res == 1:
                 print('\tqp_res_stat\tqp_res_eq\tqp_res_ineq\tqp_res_comp')
+            if log_sim:
+                print('\tres_sim\t\tsim_step_norm')
             for jj in range(stat.shape[1]):
                 print(f'{int(stat[0][jj]):d}\t{stat[1][jj]:e}\t{stat[2][jj]:e}\t{stat[3][jj]:e}\t' +
                       f'{stat[4][jj]:e}\t{int(stat[5][jj]):d}\t{int(stat[6][jj]):d}\t{stat[7][jj]:e}\t')
-                if stat.shape[0]>8:
+                if self.ocp.solver_options.nlp_solver_ext_qp_res == 1:
                     print('\t{:e}\t{:e}\t{:e}\t{:e}'.format( \
                         stat[8][jj], stat[9][jj], stat[10][jj], stat[11][jj]))
+                if log_sim:
+                    print('\t{:e}\t{:e}'.format(stat[-2][jj], stat[-1][jj]))
             print('\n')
         elif self.ocp.solver_options.nlp_solver_type == 'SQP_RTI':
             header = '\niter\tqp_stat\tqp_iter'
@@ -1453,6 +1485,8 @@ class AcadosOcpSolver:
                 header += '\tqp_res_stat\tqp_res_eq\tqp_res_ineq\tqp_res_comp'
             if self.ocp.solver_options.rti_log_residuals == 1:
                 header += '\tres_stat\tres_eq\t\tres_ineq\tres_comp'
+            if log_sim:
+                header += '\tres_sim\t\tsim_step_norm'
             print(header)
             for jj in range(stat.shape[1]):
                 line = '{:d}\t{:d}\t{:d}'.format( int(stat[0][jj]), int(stat[1][jj]), int(stat[2][jj]))
@@ -1464,6 +1498,8 @@ class AcadosOcpSolver:
                 if self.ocp.solver_options.rti_log_residuals == 1:
                     line += '\t{:e}\t{:e}\t{:e}\t{:e}'.format( \
                          stat[offset+1][jj], stat[offset+2][jj], stat[offset+3][jj], stat[offset+4][jj])
+                if log_sim:
+                    line += '\t{:e}\t{:e}'.format(stat[-2][jj], stat[-1][jj])
                 print(line)
             print('\n')
         elif self.ocp.solver_options.nlp_solver_type == 'DDP':

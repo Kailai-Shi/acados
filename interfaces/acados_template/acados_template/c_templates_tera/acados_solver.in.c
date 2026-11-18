@@ -2671,6 +2671,14 @@ static void {{ name }}_acados_create_set_opts({{ name }}_solver_capsule* capsule
         ocp_nlp_solver_opts_set_at_stage(nlp_config, nlp_opts, i, "dynamics_export_stages", &export_stages_bool);
 {%- endif %}
 
+{%- if solver_options.sim_method_log_residual %}
+    bool log_residual_bool = true;
+    for (int i = 0; i < N; i++)
+        ocp_nlp_solver_opts_set_at_stage(nlp_config, nlp_opts, i, "dynamics_log_residual", &log_residual_bool);
+    int log_sim_residual = 1;
+    ocp_nlp_solver_opts_set(nlp_config, nlp_opts, "log_sim_residual", &log_sim_residual);
+{%- endif %}
+
 {%- if code_gen_options.sens_forw_p %}
     // Enable parameter forward sensitivities S_p at all stages
     bool use_sens_forw_p = {{ code_gen_options.sens_forw_p }};
@@ -3983,15 +3991,27 @@ void {{ name }}_acados_print_stats({{ name }}_solver_capsule* capsule)
         printf("stat_n_max = %d is too small, increase it in the template!\n", stat_n_max);
         exit(1);
     }
+{%- if solver_options.nlp_solver_type == "SQP_RTI" %}
+    double stat[{{ (2 + solver_options.as_rti_iter) * stat_n_max }}];
+{%- else %}
     double stat[{{ (solver_options.nlp_solver_max_iter + 1) * stat_n_max }}];
+{%- endif %}
     ocp_nlp_get(capsule->nlp_solver, "statistics", stat);
 
     int nrow = nlp_iter+1 < stat_m ? nlp_iter+1 : stat_m;
 
 {% if solver_options.nlp_solver_type == "SQP" %}
     printf("iter\tres_stat\tres_eq\t\tres_ineq\tres_comp\tqp_stat\tqp_iter\talpha");
-    if (stat_n > 8)
-        printf("\t\tqp_res_stat\tqp_res_eq\tqp_res_ineq\tqp_res_comp");
+{%- if solver_options.nlp_solver_ext_qp_res == 1 %}
+    printf("\t\tqp_res_stat\tqp_res_eq\tqp_res_ineq\tqp_res_comp");
+{%- endif %}
+{%- if solver_options.sim_method_log_residual and solver_options.N_horizon > 0 %}
+  {%- if solver_options.nlp_solver_ext_qp_res == 1 %}
+    printf("\tres_sim\t\tsim_step_norm");
+  {%- else %}
+    printf("\t\tres_sim\t\tsim_step_norm");
+  {%- endif %}
+{%- endif %}
     printf("\n");
     for (int i = 0; i < nrow; i++)
     {
@@ -4012,13 +4032,30 @@ void {{ name }}_acados_print_stats({{ name }}_solver_capsule* capsule)
 {%- elif solver_options.nlp_solver_type == "DDP" %}
     printf("{{ name }}_acados_print_stats: not implemented for DDP\n");
 {%- elif solver_options.nlp_solver_type == "SQP_RTI" %}
-    printf("iter\tqp_stat\tqp_iter\n");
+    printf("iter\tqp_stat\tqp_iter");
+{%- if solver_options.nlp_solver_ext_qp_res == 1 %}
+    printf("\tqp_res_stat\tqp_res_eq\tqp_res_ineq\tqp_res_comp");
+{%- endif %}
+{%- if solver_options.rti_log_residuals == 1 %}
+    printf("\tres_stat\tres_eq\t\tres_ineq\tres_comp");
+{%- endif %}
+{%- if solver_options.sim_method_log_residual and solver_options.N_horizon > 0 %}
+    printf("\tres_sim\t\tsim_step_norm");
+{%- endif %}
+    printf("\n");
     for (int i = 0; i < nrow; i++)
     {
         for (int j = 0; j < stat_n + 1; j++)
         {
-            tmp_int = (int) stat[i + j * nrow];
-            printf("%d\t", tmp_int);
+            if (j < 3)
+            {
+                tmp_int = (int) stat[i + j * nrow];
+                printf("%d\t", tmp_int);
+            }
+            else
+            {
+                printf("%e\t", stat[i + j * nrow]);
+            }
         }
         printf("\n");
     }

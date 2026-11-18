@@ -461,7 +461,7 @@ void ocp_nlp_dynamics_cont_memory_get(void *config_, void *dims_, void *mem_, co
 
     sim_config *sim = config->sim_solver;
 
-    if (!strcmp(field, "time_sim") || !strcmp(field, "time_sim_ad") || !strcmp(field, "time_sim_la"))
+    if (!strcmp(field, "time_sim") || !strcmp(field, "time_sim_ad") || !strcmp(field, "time_sim_la") || !strcmp(field, "res_sim") || !strcmp(field, "sim_step_norm"))
     {
         sim->memory_get(sim, dims->sim, mem->sim_solver, field, value);
     }

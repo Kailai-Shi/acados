@@ -298,6 +298,7 @@ typedef struct ocp_nlp_opts
     int fixed_hess;
     int log_primal_step_norm; // compute and log the max norm of the primal steps
     int log_dual_step_norm; // compute and log the max norm of the dual steps
+    int log_sim_residual; // append res_sim and sim_step_norm of the integrators, max over the stages, to the statistics
     int max_iter; // maximum number of (SQP/DDP) iterations
     int qp_iter_max; // maximum iter of QP solver, stored to remember.
     double tau_min;  // minimum value of the barrier parameter, for IPMs
@@ -604,6 +605,10 @@ void ocp_nlp_cost_compute(ocp_nlp_config *config, ocp_nlp_dims *dims, ocp_nlp_in
 //
 void ocp_nlp_eval_constraints_common(ocp_nlp_config *config, ocp_nlp_dims *dims, ocp_nlp_in *in,
             ocp_nlp_out *out, ocp_nlp_opts *opts, ocp_nlp_memory *mem, ocp_nlp_workspace *work);
+//
+void ocp_nlp_get_sim_residuals(ocp_nlp_config *config, ocp_nlp_dims *dims, ocp_nlp_memory *mem, double *res_sim, double *sim_step_norm);
+//
+void ocp_nlp_eval_dynamics_fun(ocp_nlp_config *config, ocp_nlp_dims *dims, ocp_nlp_in *in, ocp_nlp_opts *opts, ocp_nlp_memory *mem, ocp_nlp_workspace *work);
 //
 void ocp_nlp_get_cost_value_from_submodules(ocp_nlp_config *config, ocp_nlp_dims *dims, ocp_nlp_in *in,
             ocp_nlp_out *out, ocp_nlp_opts *opts, ocp_nlp_memory *mem, ocp_nlp_workspace *work);

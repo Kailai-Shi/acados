@@ -1190,6 +1190,7 @@ void ocp_nlp_opts_initialize_default(void *config_, void *dims_, void *opts_)
     opts->levenberg_marquardt = 0.0;
     opts->log_primal_step_norm = 0;
     opts->log_dual_step_norm = 0;
+    opts->log_sim_residual = 0;
     opts->max_iter = 1;
     opts->nlp_qp_tol_strategy = FIXED_QP_TOL;
     opts->nlp_qp_tol_reduction_factor = 1e-1;
@@ -1529,6 +1530,11 @@ void ocp_nlp_opts_set(void *config_, void *opts_, const char *field, void* value
         {
             int* log_dual_step_norm = (int *) value;
             opts->log_dual_step_norm = *log_dual_step_norm;
+        }
+        else if (!strcmp(field, "log_sim_residual"))
+        {
+            int* log_sim_residual = (int *) value;
+            opts->log_sim_residual = *log_sim_residual;
         }
         else if (!strcmp(field, "max_iter") || !strcmp(field, "nlp_solver_max_iter"))
         {
@@ -3882,6 +3888,36 @@ void copy_ocp_nlp_out(ocp_nlp_dims *dims, ocp_nlp_out *from, ocp_nlp_out *to)
 
     return;
 }
+
+void ocp_nlp_get_sim_residuals(ocp_nlp_config *config, ocp_nlp_dims *dims, ocp_nlp_memory *mem, double *res_sim, double *sim_step_norm)
+{
+    *res_sim = 0.0;
+    *sim_step_norm = 0.0;
+    for (int i = 0; i < dims->N; i++)
+    {
+        double tmp;
+        config->dynamics[i]->memory_get(config->dynamics[i], dims->dynamics[i], mem->dynamics[i], "res_sim", &tmp);
+        if (isnan(tmp) || tmp > *res_sim)
+            *res_sim = tmp;
+        config->dynamics[i]->memory_get(config->dynamics[i], dims->dynamics[i], mem->dynamics[i], "sim_step_norm", &tmp);
+        if (isnan(tmp) || tmp > *sim_step_norm)
+            *sim_step_norm = tmp;
+    }
+}
+
+
+
+void ocp_nlp_eval_dynamics_fun(ocp_nlp_config *config, ocp_nlp_dims *dims, ocp_nlp_in *in, ocp_nlp_opts *opts, ocp_nlp_memory *mem, ocp_nlp_workspace *work)
+{
+    #pragma omp parallel for
+    for (int i = 0; i < dims->N; i++)
+    {
+        config->dynamics[i]->compute_fun(config->dynamics[i], dims->dynamics[i], in->dynamics[i],
+                                         opts->dynamics[i], mem->dynamics[i], work->dynamics[i]);
+    }
+}
+
+
 
 void ocp_nlp_get_cost_value_from_submodules(ocp_nlp_config *config, ocp_nlp_dims *dims, ocp_nlp_in *in,
             ocp_nlp_out *out, ocp_nlp_opts *opts, ocp_nlp_memory *mem, ocp_nlp_workspace *work)

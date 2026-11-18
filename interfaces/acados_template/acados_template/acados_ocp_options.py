@@ -46,6 +46,7 @@ class AcadosOcpOptions:
         self.__sim_method_newton_tol = 0.0
         self.__sim_method_jac_reuse = 0
         self.__sim_method_export_stages = False
+        self.__sim_method_log_residual = False
         self.__shooting_nodes = None
         self.__time_steps = None
         self.__cost_scaling = None
@@ -959,6 +960,24 @@ class AcadosOcpOptions:
         if not isinstance(sim_method_export_stages, bool):
             raise TypeError('Invalid sim_method_export_stages value, expected bool.')
         self.__sim_method_export_stages = sim_method_export_stages
+
+    @property
+    def sim_method_log_residual(self):
+        """
+        Evaluate the stage system at the stage values each integrator returns and store how well it is solved, readable via :py:meth:`AcadosOcpSolver.get_sim_residuals`.
+        For nlp_solver_type SQP and SQP_RTI the maxima over the shooting intervals are appended as the last two columns, res_sim and sim_step_norm, of the statistics; when SQP stops at nlp_solver_max_iter without re-evaluating the residuals, the integrators are evaluated once more at the returned iterate for the last row.
+        Cost: IRK evaluates its stage equations once more per sub-step (num_stages evaluations of the implicit dynamics); IRM needs no extra evaluation when the forward sensitivities already re-assemble at the returned stage values, otherwise one function-only assembly (num_quads evaluations) per sub-step.
+        Every later integrator call, e.g. get_residuals(recompute=True), overwrites the stored values.
+        Only supported for integrator_type IRK and IRM.
+        Default: False
+        """
+        return self.__sim_method_log_residual
+
+    @sim_method_log_residual.setter
+    def sim_method_log_residual(self, sim_method_log_residual):
+        if not isinstance(sim_method_log_residual, bool):
+            raise TypeError('Invalid sim_method_log_residual value, expected bool.')
+        self.__sim_method_log_residual = sim_method_log_residual
 
     @property
     def qp_solver_tol_stat(self):

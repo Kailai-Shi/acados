@@ -96,6 +96,7 @@ typedef struct
     double *stat;
     int stat_m;
     int stat_n;
+    int log_sim_residual;
 
     bool is_first_call;
 

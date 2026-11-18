@@ -186,6 +186,9 @@ typedef struct
     double *irk_export_xn_traj;
     double *irk_export_K_traj;
 
+    double res_sim;        // inf norm of the stage equations G at the returned K, max over the sub-steps
+    double sim_step_norm;  // inf norm of the last Newton step, max over the sub-steps
+
 } sim_irk_memory;
 
 

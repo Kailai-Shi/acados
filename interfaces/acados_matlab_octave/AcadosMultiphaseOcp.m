@@ -127,6 +127,9 @@ classdef AcadosMultiphaseOcp < handle
 
             % check options
             self.mocp_opts.make_consistent(self.solver_options, self.n_phases);
+            if self.solver_options.sim_method_log_residual
+                error('sim_method_log_residual=true is not supported by AcadosMultiphaseOcp.');
+            end
 
             % check phases formulation objects are distinct
             if ~is_octave() % octave does not support object comparison

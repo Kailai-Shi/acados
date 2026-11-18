@@ -263,7 +263,8 @@ void sim_irm_opts_initialize_default(void *config_, void *dims_, void *opts_)
     opts->newton_tol = 1e-8;
     opts->cost_computation = false;
     opts->export_stages = false;
-    
+    opts->log_residual = false;
+
     if (dims->nz > 0)
     {
         opts->output_z = true;
@@ -594,6 +595,16 @@ void sim_irm_memory_get(void *config_, void *dims_, void *mem_, const char *fiel
     {
         double *ptr = value;
         *ptr = mem->time_la;
+    }
+    else if (!strcmp(field, "res_sim"))
+    {
+        double *ptr = value;
+        *ptr = mem->res_sim;
+    }
+    else if (!strcmp(field, "sim_step_norm"))
+    {
+        double *ptr = value;
+        *ptr = mem->sim_step_norm;
     }
     else
     {
@@ -1277,9 +1288,9 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
         printf("sim_irm: impl_ode_fun_jac_x_xdot_u_z must be provided.\n");
         exit(1);
     }
-    if (opts->jac_reuse && model->impl_ode_fun == NULL)
+    if ((opts->jac_reuse || opts->log_residual) && model->impl_ode_fun == NULL)
     {
-        printf("sim_irm: jac_reuse requires impl_ode_fun.\n");
+        printf("sim_irm: jac_reuse and log_residual require impl_ode_fun.\n");
         exit(1);
     }
 
@@ -1372,6 +1383,9 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
     // LQ: Qmat holds the Q of the reflectors currently in Jqt_rq
     int q_formed = 0;
 
+    mem->res_sim = 0.0;
+    mem->sim_step_norm = 0.0;
+
     /* ---- integration ---- */
     for (int ss = 0; ss < num_steps; ss++)
     {
@@ -1408,6 +1422,7 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
 
         /* Gauss-Newton minimisation of the integrated residual */
         int tol_exit = 0;
+        double step_norm = 0.0;
         for (int iter = 0; iter < newton_iter; iter++)
         {
             int jac_update = !opts->jac_reuse || (ss == 0 && iter == 0);
@@ -1458,11 +1473,10 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
             blasfeo_daxpy(nY, -1.0, ws->dY, 0, ws->Y, 0, ws->Y, 0);
 
             // a tolerance exit keeps Jq and the factor from before this step for the sensitivity
-            if (opts->newton_tol > 0)
+            if (opts->newton_tol > 0 || opts->log_residual)
             {
-                double nrm;
-                blasfeo_dvecnrm_inf(nY, ws->dY, 0, &nrm);
-                if (nrm < opts->newton_tol)
+                blasfeo_dvecnrm_inf(nY, ws->dY, 0, &step_norm);
+                if (opts->newton_tol > 0 && step_norm < opts->newton_tol)
                 {
                     tol_exit = 1;
                     break;
@@ -1585,6 +1599,18 @@ int sim_irm(void *config_, sim_in *in, sim_out *out, void *opts_, void *mem_, vo
                     }
                 }
             }
+        }
+
+        if (opts->log_residual)
+        {
+            // rq is a full step behind Y unless the sensitivity redid the assembly at Y
+            if (!opts->sens_forw || tol_exit || opts->jac_reuse)
+                sim_irm_assemble(c, 0);
+            double res_norm = sqrt(blasfeo_ddot(nq * ny, ws->rq, 0, ws->rq, 0));
+            if (isnan(res_norm) || res_norm > mem->res_sim)
+                mem->res_sim = res_norm;
+            if (isnan(step_norm) || step_norm > mem->sim_step_norm)
+                mem->sim_step_norm = step_norm;
         }
 
         // z at the start of the interval, by the same extrapolation

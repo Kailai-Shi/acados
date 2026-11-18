@@ -1766,6 +1766,13 @@ void ocp_nlp_get_at_stage(ocp_nlp_solver *solver, int stage, const char *field, 
             printf("\nwarning: S_p requested at terminal stage %d; returning empty.\n", stage);
         }
     }
+    else if (!strcmp(field, "res_sim") || !strcmp(field, "sim_step_norm"))
+    {
+        if (stage < dims->N)
+            config->dynamics[stage]->memory_get(config->dynamics[stage], dims->dynamics[stage], nlp_mem->dynamics[stage], field, value);
+        else
+            printf("\nerror: %s requested at stage %d; only the stages 0 to N-1 have an integrator.\n", field, stage);
+    }
     else if (!strcmp(field, "ineq_fun") || !strcmp(field, "res_stat") || !strcmp(field, "res_eq") || !strcmp(field, "cost_value") || !strcmp(field, "slack_cost_value"))
     {
         ocp_nlp_memory_get_at_stage(config, dims, nlp_mem, stage, field, value);

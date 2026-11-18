@@ -1021,6 +1021,9 @@ class AcadosOcp:
         if self.code_gen_options.sens_forw_p and opts.integrator_type not in {'ERK', 'IRK'}:
             raise ValueError("Option sens_forw_p=True is currently only supported for integrator_type={'ERK','IRK'}.")
 
+        if opts.sim_method_log_residual and opts.integrator_type not in {'IRK', 'IRM'}:
+            raise ValueError("Option sim_method_log_residual=True is only supported for integrator_type={'IRK','IRM'}.")
+
         if opts.integrator_type == 'IRM':
             if opts.collocation_type != 'GAUSS_RADAU_IIA':
                 warnings.warn(f"integrator_type='IRM' supports only collocation_type='GAUSS_RADAU_IIA', "
