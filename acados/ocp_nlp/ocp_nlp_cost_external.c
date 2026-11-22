@@ -469,8 +469,9 @@ void ocp_nlp_cost_external_update_qp_matrices(void *config_, void *dims_, void *
             // H = d2l_dxu2 + dz_dux.T * d2l_dz2 * dz_dux + d2l_dux_dz * dz_dux + (d2l_dux_dz * dz_dux).T
             // the term d2z_dux2 is dropped!
 
-            // compute and add cross terms (NOTE: only lower triangular is computed)
-            blasfeo_dsyr2k_ln(nu+nx, nz, model->common->scaling, mem_common->dzdux_tran, 0, 0, &work->tmp_nz_nunx, 0, 0, 1., mem_common->RSQrq, 0, 0, mem_common->RSQrq, 0, 0);
+            // compute and add cross terms; tmp_nz_nunx is nz x (nu+nx), so dz_dux.T * tmp_nz_nunx and its transpose
+            blasfeo_dgemm_nn(nu+nx, nu+nx, nz, model->common->scaling, mem_common->dzdux_tran, 0, 0, &work->tmp_nz_nunx, 0, 0, 1., mem_common->RSQrq, 0, 0, mem_common->RSQrq, 0, 0);
+            blasfeo_dgemm_tt(nu+nx, nu+nx, nz, model->common->scaling, &work->tmp_nz_nunx, 0, 0, mem_common->dzdux_tran, 0, 0, 1., mem_common->RSQrq, 0, 0, mem_common->RSQrq, 0, 0);
 
             // hessian contribution from z
             blasfeo_dgemm_nt(nz, nu+nx, nz, 1., &work->tmp_nz_nz, 0, 0, mem_common->dzdux_tran, 0, 0, 0.0, &work->tmp_nz_nunx, 0, 0, &work->tmp_nz_nunx, 0, 0);
