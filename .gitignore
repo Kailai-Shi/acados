@@ -151,3 +151,4 @@ examples/**/*.svg
 # gprofng #
 ###########
 *.er
+*_build
